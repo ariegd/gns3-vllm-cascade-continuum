@@ -1,5 +1,6 @@
 FROM rocm/vllm:latest
 
+# 1. Utilidades de diagnóstico y configuración de red para GNS3
 RUN apt-get update && apt-get install -y --no-install-recommends \
     iproute2 \
     iputils-ping \
@@ -12,3 +13,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     isc-dhcp-client \
     && rm -rf /var/lib/apt/lists/*
 
+# 2. Librerías de Encoders y búsqueda vectorial (tier Edge)
+RUN pip install --no-cache-dir \
+    sentence-transformers \
+    faiss-cpu \
+    huggingface_hub \
+    requests
+
+# 3. Estructura de directorios para datos de sensores, manuales y trazas MAP (Atlas)
+RUN mkdir -p /app/data/manuals /app/data/sensors /app/logs/map_buckets
+
+WORKDIR /app

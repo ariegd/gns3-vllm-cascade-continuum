@@ -1,65 +1,76 @@
-# Guía de Despliegue: GNS3 + Docker (`rocm/vllm`) con Caché de Modelos Compartida
+# Guía de Despliegue: GNS3 + Docker (`rocm/vllm`) para Compound AI (Edge / Fog / Cloud)
 
-Esta guía documenta el flujo completo para preparar contenedores minimalistas con herramientas de red en GNS3, compartir la caché local de modelos de Hugging Face del equipo anfitrión sin duplicar espacio en disco y desplegar múltiples instancias de **vLLM** en una topología **Edge / Fog / Cloud**.
-
----
-
-## 1. Preparar la imagen base con herramientas de red
-
-Los contenedores minimalistas como `rocm/vllm:latest` carecen de utilidades básicas de red y pierden cualquier paquete instalado si se reinicia el nodo en GNS3. Para evitarlo, se configura una imagen personalizada persistente.
-
-### 1.1. Configurar red estática en el nodo (GNS3)
-1. En GNS3, haz clic derecho sobre el nodo (ej. `Edge`) > **Configure** > **Network** (o edita `/etc/network/interfaces` en su volumen).
-2. Descomenta y ajusta la configuración estática dentro de la subred del nodo `NAT1` (por defecto `192.168.122.0/24`):
-   ```text
-   auto eth0
-   iface eth0 inet static
-       address 192.168.122.2
-       netmask 255.255.255.0
-       gateway 192.168.122.1
-       up echo nameserver 8.8.8.8 > /etc/resolv.conf
-   ```
-3. Guarda los cambios y **reinicia el nodo** en GNS3 para aplicar la IP.
-
-### 1.2. Instalar utilidades de diagnóstico de red
-Accede a la consola del contenedor desde el host y descarga las herramientas estándar:
-```bash
-docker exec -it GNS3.Edge.<PROJECT_ID> bash
-
-apt update && apt install -y \
-  iproute2 \
-  iputils-ping \
-  net-tools \
-  dnsutils \
-  curl \
-  traceroute \
-  tcpdump \
-  iperf3 \
-  isc-dhcp-client
-```
-
-### 1.3. Guardar la imagen personalizada (`docker commit`)
-Sin detener el nodo en GNS3, congela el estado del contenedor desde la terminal del host:
-```bash
-# Obtener el CONTAINER ID actual
-docker ps
-
-# Crear la nueva imagen persistente
-docker commit <CONTAINER_ID> rocm/vllm-net:latest
-```
-> **Nota:** Actualiza la plantilla en GNS3 (*Templates > Edit*) para que apunte a `rocm/vllm-net:latest`. Todos los nodos nuevos (`Edge`, `Fog`, `Cloud`) heredarán estas herramientas.
+Esta guía documenta el flujo reproducible para construir la imagen base con herramientas de red y *Encoders* en GNS3, compartir la caché local de Hugging Face del equipo anfitrión sin duplicar espacio en disco y desplegar una topología **Edge / Fog / Cloud** sobre hardware **AMD Ryzen (ROCm)** siguiendo la arquitectura de **Atlas** (etapas *Encoder* en Edge y motores **vLLM** *Decoder* en Fog y Cloud).
 
 ---
 
-## 2. Declarar el volumen de modelos en GNS3 (`extra_volumes`)
+## 1. Construir o actualizar la imagen base (`rocm/vllm-net:latest`)
 
-Para evitar descargar o duplicar decenas de gigabytes de modelos en cada contenedor, se declara `/home/dsa/.cache/huggingface` como volumen en el proyecto de GNS3.
+Los contenedores minimalistas como `rocm/vllm:latest` carecen de utilidades de red y pierden cualquier paquete instalado si se reinicia el nodo en GNS3.
 
-> **Importante sobre Hugging Face:** Los modelos almacenan sus pesos reales como hashes dentro de `hub/blobs/` y usan enlaces simbólicos relativos desde `hub/models--.../snapshots/`. Por ello, siempre debe compartirse la carpeta raíz `/home/dsa/.cache/huggingface` completa.
+### Opción A: Construcción directa desde el `Dockerfile` (Recomendado)
+Desde el directorio del repositorio donde reside el `Dockerfile`, ejecuta:
+```bash
+docker build -t rocm/vllm-net:latest .
+```
 
-1. **Cierra el proyecto** en la interfaz de GNS3 para evitar que sobrescriba el archivo en disco.
-2. Ejecuta este script en el host para añadir el volumen a todos los nodos `vllm` del proyecto (esquivando el error `HTTP 422` de la interfaz web de GNS3 v3) y crear sus carpetas destino:
+### Opción B: Congelar un contenedor ya configurado en GNS3 (`docker commit`)
+Si instalaste los paquetes manualmente dentro de un nodo activo (`GNS3.Edge.<PROJECT_ID>`), guarda su estado en el equipo anfitrión sin detener el nodo:
+```bash
+docker commit <CONTAINER_ID_O_NOMBRE> rocm/vllm-net:latest
+```
+> **Nota:** Actualiza la plantilla Docker en GNS3 (*Templates > Edit*) para que apunte a `rocm/vllm-net:latest`. Todos los nodos nuevos (`Edge`, `Fog`, `Cloud`) heredarán estas herramientas y librerías.
 
+---
+
+## 2. Configurar red estática y DNS en cada nodo de GNS3
+
+En contenedores sin `systemd`, los clientes DHCP (`dhclient`) pueden asignar IP pero dejar `/etc/resolv.conf` vacío. Configura una subred o IP estática única por nodo para evitar colisiones entre `Edge`, `Fog` y `Cloud`.
+
+1. En GNS3, haz clic derecho sobre cada nodo > **Configure** > **Network** y define su dirección IP y DNS:
+
+   * **Nodo `Edge` (conectado a `Switch1` + `NAT1`):**
+     ```text
+     auto eth0
+     iface eth0 inet static
+         address 192.168.122.2
+         netmask 255.255.255.0
+         gateway 192.168.122.1
+         up printf "nameserver 8.8.8.8\nnameserver 1.1.1.1\n" > /etc/resolv.conf
+     ```
+   * **Nodo `FOG` (subred Fog / puente):**
+     ```text
+     auto eth0
+     iface eth0 inet static
+         address 192.168.122.3
+         netmask 255.255.255.0
+         gateway 192.168.122.1
+         up printf "nameserver 8.8.8.8\nnameserver 1.1.1.1\n" > /etc/resolv.conf
+     ```
+   * **Nodo `CLOUD` (subred Cloud / puente):**
+     ```text
+     auto eth0
+     iface eth0 inet static
+         address 192.168.122.4
+         netmask 255.255.255.0
+         gateway 192.168.122.1
+         up printf "nameserver 8.8.8.8\nnameserver 1.1.1.1\n" > /etc/resolv.conf
+     ```
+   *(Si separas `Switch1`, `Switch2` y `Switch3` mediante un enrutador central, asigna las subredes `10.10.1.0/24`, `10.10.2.0/24` y `10.10.3.0/24` respectivamente).*
+
+2. Guarda los cambios y **reinicia los nodos** en GNS3 para aplicar la red.
+
+---
+
+## 3. Declarar y enlazar la caché compartida de modelos (`extra_volumes` + `mount --bind`)
+
+Para evitar duplicar decenas de gigabytes de modelos en cada contenedor, se comparte la carpeta raíz `/home/dsa/.cache/huggingface` del anfitrión con todos los nodos.
+
+> **Importante:** Siempre debe compartirse `/home/dsa/.cache/huggingface` completa para preservar los enlaces simbólicos relativos entre `hub/models--.../snapshots/` y `hub/blobs/`.
+
+### 3.1. Inyectar `extra_volumes` en el proyecto `.gns3`
+1. **Cierra el proyecto** en la interfaz de GNS3.
+2. Ejecuta en el anfitrión (ajustando `proj_dir` a la ruta de tu proyecto):
 ```bash
 python3 -c '
 import glob, json, os
@@ -85,51 +96,88 @@ with open(f, "w") as fp:
 '
 ```
 
----
-
-## 3. Enlazar la caché del host de forma permanente (`mount --bind`)
-
-GNS3 mapea cada entrada de `extra_volumes` hacia un directorio aislado dentro de `project-files/docker/<NODE_ID>/`. Mediante un montaje enlazado (`bind mount`), vinculamos la caché real del host con cada contenedor de forma simultánea y transparente.
-
-1. Edita el archivo `/etc/fstab` en el equipo anfitrión:
-   ```bash
-   sudo nano /etc/fstab
-   ```
-2. Pega al final del archivo las líneas generadas en el paso anterior (la opción `nofail` evita bloqueos en el arranque del sistema si algún proyecto o nodo de GNS3 se elimina en el futuro):
-   ```text
-   # Nodo: Edge
-   /home/dsa/.cache/huggingface /home/dsa/GNS3/projects/d4b3366a-40c6-44d0-9533-e1d0767aceb7/project-files/docker/8711dad3-ade3-4b7a-9e40-6ba376d97ba3/home/dsa/.cache/huggingface none bind,nofail 0 0
-   ```
-3. Recarga `systemd`, aplica los montajes y verifica que están activos:
-   ```bash
-   sudo systemctl daemon-reload
-   sudo mount -a
-   mount | grep huggingface
-   ```
-4. Abre el proyecto en GNS3 y arranca los nodos.
-
----
-
-## 4. Levantar distintos modelos vLLM en cada nodo
-
-Con la caché montada en todos los nodos usando la misma imagen `rocm/vllm-net:latest`, cada contenedor puede servir un modelo distinto en modo **100 % offline** exponiendo su API compatible con OpenAI en la red de GNS3.
-
-* **En el nodo `Edge` (modelo ligero):**
-  ```bash
-  export HF_HOME=/home/dsa/.cache/huggingface
-  export HF_HUB_OFFLINE=1
-  vllm serve Microsoft/Phi-3.5-mini-instruct --host 0.0.0.0 --port 8000
-  ```
-
-* **En el nodo `Fog` o `Cloud` (modelo de mayor capacidad):**
-  ```bash
-  export HF_HOME=/home/dsa/.cache/huggingface
-  export HF_HUB_OFFLINE=1
-  vllm serve Qwen/Qwen2.5-Coder-7B-Instruct --host 0.0.0.0 --port 8000
-  ```
-
-### Verificación desde cualquier nodo de la topología
-Una vez que el servidor muestre `Application startup complete`, comprueba la conectividad y disponibilidad del modelo desde otro contenedor:
+### 3.2. Activar el montaje permanente en `/etc/fstab`
+1. Añade las líneas generadas al final de `/etc/fstab` (`sudo nano /etc/fstab`) y aplica el montaje:
 ```bash
-curl -s http://192.168.122 | python3 -m json.tool
+sudo systemctl daemon-reload
+sudo mount -a
+mount | grep huggingface
+```
+2. Abre el proyecto en GNS3 y arranca los nodos.
+
+---
+
+## 4. Descargar los modelos de *Atlas* en la caché compartida
+
+Con el nodo `Edge` encendido y salida a Internet vía `NAT1`, descarga los modelos usando la CLI `hf` (desactivando el transporte experimental Xet y excluyendo pesos redundantes de Rust/TensorFlow/Flax para acelerar la descarga):
+
+```bash
+unset HF_HUB_OFFLINE
+export HF_HOME=/home/dsa/.cache/huggingface
+export HF_HUB_DISABLE_XET=1
+
+# 1. Modelos SLM Encoder / Router (ejecución en CPU en Edge)
+hf download sentence-transformers/all-MiniLM-L6-v2 --exclude "*.ot" "*.h5" "*.msgpack" "*.mlmodel"
+hf download cross-encoder/ms-marco-MiniLM-L-6-v2 --exclude "*.ot" "*.h5" "*.msgpack" "*.mlmodel"
+hf download BAAI/bge-reranker-base --exclude "*.ot" "*.h5" "*.msgpack" "*.mlmodel"
+hf download distilbert/distilbert-base-uncased --exclude "*.ot" "*.h5" "*.msgpack" "*.mlmodel"
+
+# 2. Modelos LLM Decoder (ejecución en iGPU AMD en FOG y CLOUD)
+hf download Qwen/Qwen2.5-1.5B-Instruct --exclude "*.ot" "*.h5" "*.msgpack" "*.mlmodel"
+hf download Qwen/Qwen2.5-7B-Instruct --exclude "*.ot" "*.h5" "*.msgpack" "*.mlmodel"
+```
+
+---
+
+## 5. Despliegue por niveles (Particionado de memoria unificada AMD Ryzen)
+
+En arquitecturas AMD Ryzen con memoria compartida CPU/iGPU, el tier `Edge` se aísla exclusivamente en **CPU**, mientras que `FOG` y `CLOUD` se reparten la memoria de aceleración ROCm mediante `--gpu-memory-utilization`.
+
+### 5.1. Nivel `Edge` (SLM Encoders en CPU, modo 100 % offline)
+Bloquea la visibilidad de la iGPU para dejar el 100 % de la VRAM disponible a `FOG` y `CLOUD`:
+```bash
+export HIP_VISIBLE_DEVICES=""
+export ROCR_VISIBLE_DEVICES=""
+export CUDA_VISIBLE_DEVICES=""
+export HF_HOME=/home/dsa/.cache/huggingface
+export HF_HUB_OFFLINE=1
+
+# Verificación de aislamiento CPU y carga offline
+python3 -c "import torch; from transformers import AutoTokenizer; print('GPUs visibles en Edge:', torch.cuda.device_count()); AutoTokenizer.from_pretrained('distilbert/distilbert-base-uncased'); print('Encoders listos en modo offline')"
+```
+
+### 5.2. Nivel `FOG` (Primer escalón Decoder: 35 % memoria iGPU)
+```bash
+export HF_HOME=/home/dsa/.cache/huggingface
+export HF_HUB_OFFLINE=1
+
+vllm serve Qwen/Qwen2.5-1.5B-Instruct \
+  --host 0.0.0.0 \
+  --port 8001 \
+  --gpu-memory-utilization 0.35 \
+  --max-model-len 2048 \
+  --enforce-eager
+```
+
+### 5.3. Nivel `CLOUD` (Segundo escalón Decoder: 45 % memoria iGPU)
+```bash
+export HF_HOME=/home/dsa/.cache/huggingface
+export HF_HUB_OFFLINE=1
+
+vllm serve Qwen/Qwen2.5-7B-Instruct \
+  --host 0.0.0.0 \
+  --port 8002 \
+  --gpu-memory-utilization 0.45 \
+  --max-model-len 4096 \
+  --enforce-eager
+```
+
+---
+
+## 6. Verificación extremo a extremo desde `Edge`
+
+Una vez que `FOG` y `CLOUD` muestren `Application startup complete`, comprueba ambos endpoints desde `Edge`:
+```bash
+curl -s [http://192.168.122.3:8001/v1/models](http://192.168.122.3:8001/v1/models) | python3 -m json.tool
+curl -s [http://192.168.122.4:8002/v1/models](http://192.168.122.4:8002/v1/models) | python3 -m json.tool
 ```
