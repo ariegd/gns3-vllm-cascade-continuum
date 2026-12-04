@@ -20,7 +20,9 @@ RUN pip install --no-cache-dir \
     huggingface_hub \
     requests
 
-# 3. Estructura de directorios para datos de sensores, manuales y trazas MAP (Atlas)
-RUN mkdir -p /app/data/manuals /app/data/sensors /app/logs/map_buckets
+# 3. Estructura de directorios para datos de sensores, manuales, scripts y trazas MAP (Atlas)
+RUN mkdir -p /app/data/manuals /app/data/sensors /app/logs/map_buckets /app/scripts
+
+COPY scripts/ /app/scripts/
 
 WORKDIR /app

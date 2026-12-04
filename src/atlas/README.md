@@ -9,7 +9,7 @@ Esta guía documenta el flujo reproducible para construir la imagen base con her
 Los contenedores minimalistas como `rocm/vllm:latest` carecen de utilidades de red y pierden cualquier paquete instalado si se reinicia el nodo en GNS3.
 
 ### Opción A: Construcción directa desde el `Dockerfile` (Recomendado)
-Desde el directorio del repositorio donde reside el `Dockerfile`, ejecuta:
+Desde el directorio raíz del repositorio donde residen `Dockerfile` y `scripts/`, ejecuta:
 ```bash
 docker build -t rocm/vllm-net:latest .
 ```
@@ -19,13 +19,13 @@ Si instalaste los paquetes manualmente dentro de un nodo activo (`GNS3.Edge.<PRO
 ```bash
 docker commit <CONTAINER_ID_O_NOMBRE> rocm/vllm-net:latest
 ```
-> **Nota:** Actualiza la plantilla Docker en GNS3 (*Templates > Edit*) para que apunte a `rocm/vllm-net:latest`. Todos los nodos nuevos (`Edge`, `Fog`, `Cloud`) heredarán estas herramientas y librerías.
+> **Nota:** Actualiza la plantilla Docker en GNS3 (*Templates > Edit*) para que apunte a `rocm/vllm-net:latest` y verifica que el campo `ExtraHosts` esté vacío. Todos los nodos nuevos (`Edge`, `Fog`, `Cloud`) heredarán estas herramientas y librerías.
 
 ---
 
 ## 2. Configurar red estática y DNS en cada nodo de GNS3
 
-En contenedores sin `systemd`, los clientes DHCP (`dhclient`) pueden asignar IP pero dejar `/etc/resolv.conf` vacío. Configura una subred o IP estática única por nodo para evitar colisiones entre `Edge`, `Fog` y `Cloud`.
+En contenedores sin `systemd`, los clientes DHCP (`dhclient`) pueden asignar IP pero dejar `/etc/resolv.conf` vacío. Configura una IP estática única por nodo para evitar colisiones entre `Edge`, `Fog` y `Cloud`.
 
 1. En GNS3, haz clic derecho sobre cada nodo > **Configure** > **Network** y define su dirección IP y DNS:
 
@@ -33,30 +33,30 @@ En contenedores sin `systemd`, los clientes DHCP (`dhclient`) pueden asignar IP 
      ```text
      auto eth0
      iface eth0 inet static
-         address 192.168.122.2
+         address 192.168.122.220
          netmask 255.255.255.0
          gateway 192.168.122.1
          up printf "nameserver 8.8.8.8\nnameserver 1.1.1.1\n" > /etc/resolv.conf
      ```
-   * **Nodo `FOG` (subred Fog / puente):**
+   * **Nodo `FOG` (plano Fog):**
      ```text
      auto eth0
      iface eth0 inet static
-         address 192.168.122.3
+         address 192.168.122.187
          netmask 255.255.255.0
          gateway 192.168.122.1
          up printf "nameserver 8.8.8.8\nnameserver 1.1.1.1\n" > /etc/resolv.conf
      ```
-   * **Nodo `CLOUD` (subred Cloud / puente):**
+   * **Nodo `CLOUD` (plano Cloud):**
      ```text
      auto eth0
      iface eth0 inet static
-         address 192.168.122.4
+         address 192.168.122.165
          netmask 255.255.255.0
          gateway 192.168.122.1
          up printf "nameserver 8.8.8.8\nnameserver 1.1.1.1\n" > /etc/resolv.conf
      ```
-   *(Si separas `Switch1`, `Switch2` y `Switch3` mediante un enrutador central, asigna las subredes `10.10.1.0/24`, `10.10.2.0/24` y `10.10.3.0/24` respectivamente).*
+   *(Si utilizas DHCP dinámico en `NAT1`, anota la IP asignada a cada nodo mediante `ip -4 addr show eth0` antes de lanzar las pruebas).*
 
 2. Guarda los cambios y **reinicia los nodos** en GNS3 para aplicar la red.
 
@@ -109,22 +109,35 @@ mount | grep huggingface
 
 ## 4. Descargar los modelos de *Atlas* en la caché compartida
 
-Con el nodo `Edge` encendido y salida a Internet vía `NAT1`, descarga los modelos usando la CLI `hf` (desactivando el transporte experimental Xet y excluyendo pesos redundantes de Rust/TensorFlow/Flax para acelerar la descarga):
+Con el nodo `Edge` encendido y salida a Internet vía `NAT1`, descarga únicamente los pesos PyTorch/Safetensors (`allow_patterns`) mediante `snapshot_download` de `huggingface_hub` (evitando descargar pesos redundantes `.ot`, `.h5` o `.msgpack` que provocan *timeouts*):
 
 ```bash
 unset HF_HUB_OFFLINE
 export HF_HOME=/home/dsa/.cache/huggingface
 export HF_HUB_DISABLE_XET=1
 
-# 1. Modelos SLM Encoder / Router (ejecución en CPU en Edge)
-hf download sentence-transformers/all-MiniLM-L6-v2 --exclude "*.ot" "*.h5" "*.msgpack" "*.mlmodel"
-hf download cross-encoder/ms-marco-MiniLM-L-6-v2 --exclude "*.ot" "*.h5" "*.msgpack" "*.mlmodel"
-hf download BAAI/bge-reranker-base --exclude "*.ot" "*.h5" "*.msgpack" "*.mlmodel"
-hf download distilbert/distilbert-base-uncased --exclude "*.ot" "*.h5" "*.msgpack" "*.mlmodel"
+python3 << 'EOF'
+from huggingface_hub import snapshot_download
 
-# 2. Modelos LLM Decoder (ejecución en iGPU AMD en FOG y CLOUD)
-hf download Qwen/Qwen2.5-1.5B-Instruct --exclude "*.ot" "*.h5" "*.msgpack" "*.mlmodel"
-hf download Qwen/Qwen2.5-7B-Instruct --exclude "*.ot" "*.h5" "*.msgpack" "*.mlmodel"
+models = [
+    # 1. Modelos SLM Encoder / Router (ejecución en CPU en Edge)
+    "sentence-transformers/all-MiniLM-L6-v2",
+    "cross-encoder/ms-marco-MiniLM-L-6-v2",
+    "BAAI/bge-reranker-base",
+    "distilbert/distilbert-base-uncased",
+    # 2. Modelos LLM Decoder (ejecución en iGPU AMD en FOG y CLOUD)
+    "Microsoft/Phi-3.5-mini-instruct",
+    "Qwen/Qwen2.5-Coder-7B-Instruct",
+]
+
+for repo_id in models:
+    print(f"Descargando {repo_id}...")
+    path = snapshot_download(
+        repo_id=repo_id,
+        allow_patterns=["*.safetensors", "*.json", "*.model", "*.txt"],
+    )
+    print(f"  -> OK en: {path}")
+EOF
 ```
 
 ---
@@ -147,11 +160,14 @@ python3 -c "import torch; from transformers import AutoTokenizer; print('GPUs vi
 ```
 
 ### 5.2. Nivel `FOG` (Primer escalón Decoder: 35 % memoria iGPU)
+Si `FOG` fue clonado desde `Edge`, asegúrate primero de eliminar las variables que ocultan la GPU:
 ```bash
+unset HIP_VISIBLE_DEVICES ROCR_VISIBLE_DEVICES CUDA_VISIBLE_DEVICES
+sed -i '/HIP_VISIBLE_DEVICES/d;/ROCR_VISIBLE_DEVICES/d;/CUDA_VISIBLE_DEVICES/d' ~/.bashrc
 export HF_HOME=/home/dsa/.cache/huggingface
 export HF_HUB_OFFLINE=1
 
-vllm serve Qwen/Qwen2.5-1.5B-Instruct \
+vllm serve Microsoft/Phi-3.5-mini-instruct \
   --host 0.0.0.0 \
   --port 8001 \
   --gpu-memory-utilization 0.35 \
@@ -160,15 +176,18 @@ vllm serve Qwen/Qwen2.5-1.5B-Instruct \
 ```
 
 ### 5.3. Nivel `CLOUD` (Segundo escalón Decoder: 45 % memoria iGPU)
+Una vez que `FOG` muestre `Application startup complete`, levanta `CLOUD` en su consola:
 ```bash
+unset HIP_VISIBLE_DEVICES ROCR_VISIBLE_DEVICES CUDA_VISIBLE_DEVICES
+sed -i '/HIP_VISIBLE_DEVICES/d;/ROCR_VISIBLE_DEVICES/d;/CUDA_VISIBLE_DEVICES/d' ~/.bashrc
 export HF_HOME=/home/dsa/.cache/huggingface
 export HF_HUB_OFFLINE=1
 
-vllm serve Qwen/Qwen2.5-7B-Instruct \
+vllm serve Qwen/Qwen2.5-Coder-7B-Instruct \
   --host 0.0.0.0 \
   --port 8002 \
   --gpu-memory-utilization 0.45 \
-  --max-model-len 4096 \
+  --max-model-len 2048 \
   --enforce-eager
 ```
 
@@ -176,8 +195,19 @@ vllm serve Qwen/Qwen2.5-7B-Instruct \
 
 ## 6. Verificación extremo a extremo desde `Edge`
 
-Una vez que `FOG` y `CLOUD` muestren `Application startup complete`, comprueba ambos endpoints desde `Edge`:
+Con `FOG` (`192.168.122.187:8001`) y `CLOUD` (`192.168.122.165:8002`) activos, ejecuta desde la consola de `Edge` tanto el descubrimiento de modelos como el *workflow* completo (`scripts/run_edge_workflow.py`):
+
 ```bash
-curl -s [http://192.168.122.3:8001/v1/models](http://192.168.122.3:8001/v1/models) | python3 -m json.tool
-curl -s [http://192.168.122.4:8002/v1/models](http://192.168.122.4:8002/v1/models) | python3 -m json.tool
+export HIP_VISIBLE_DEVICES="" ROCR_VISIBLE_DEVICES="" CUDA_VISIBLE_DEVICES=""
+export HF_HOME=/home/dsa/.cache/huggingface
+export HF_HUB_OFFLINE=1
+export IP_FOG="192.168.122.187"
+export IP_CLOUD="192.168.122.165"
+
+# 1. Comprobación de endpoints OpenAI-compatible
+curl -s http://${IP_FOG}:8001/v1/models | python3 -m json.tool
+curl -s http://${IP_CLOUD}:8002/v1/models | python3 -m json.tool
+
+# 2. Ejecución del workflow compuesto (Encoders CPU -> Decoders Fog y Cloud)
+python3 /app/scripts/run_edge_workflow.py
 ```
