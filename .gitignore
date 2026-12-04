@@ -1,4 +1,4 @@
-project-files/
+
 *.vmdk
 *.qcow2
 *.img
