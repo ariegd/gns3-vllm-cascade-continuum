@@ -1,6 +1,6 @@
 # Guía de Despliegue: GNS3 + Docker (`rocm/vllm`) para Compound AI (Edge / Fog / Cloud)
 
-Esta guía documenta el flujo reproducible para construir la imagen base con herramientas de red y *Encoders* en GNS3, compartir la caché local de Hugging Face del equipo anfitrión sin duplicar espacio en disco y desplegar una topología **Edge / Fog / Cloud** sobre hardware **AMD Ryzen (ROCm)** siguiendo la arquitectura de **Atlas** (etapas *Encoder* en Edge y motores **vLLM** *Decoder* en Fog y Cloud).
+Esta guía documenta el flujo reproducible para construir la imagen base con herramientas de red y *Encoders* en GNS3, compartir la caché local de Hugging Face del equipo anfitrión sin duplicar espacio en disco, desplegar una topología **Edge / Fog / Cloud** sobre hardware **AMD Ryzen (ROCm)** siguiendo la arquitectura de **Atlas** (etapas *Encoder* en Edge y motores **vLLM** *Decoder* en Fog y Cloud) y ejecutar el perfilado de red y latencias de **Fase 1**.
 
 ---
 
@@ -175,27 +175,34 @@ vllm serve Microsoft/Phi-3.5-mini-instruct \
   --enforce-eager
 ```
 
-### 5.3. Nivel `CLOUD` (Segundo escalón Decoder: 45 % memoria iGPU)
+### 5.3. Nivel `CLOUD` (Segundo escalón Decoder: 55 % memoria iGPU)
 Una vez que `FOG` muestre `Application startup complete`, levanta `CLOUD` en su consola:
 ```bash
 unset HIP_VISIBLE_DEVICES ROCR_VISIBLE_DEVICES CUDA_VISIBLE_DEVICES
 sed -i '/HIP_VISIBLE_DEVICES/d;/ROCR_VISIBLE_DEVICES/d;/CUDA_VISIBLE_DEVICES/d' ~/.bashrc
+
+# 1. Asegurar que no queda ningún proceso vllm previo en memoria
+pkill -9 -f vllm 2>/dev/null || true
+
+# 2. Configurar entorno offline
 export HF_HOME=/home/dsa/.cache/huggingface
 export HF_HUB_OFFLINE=1
 
+# 3. Arrancar vLLM en Cloud con 0.55 de utilización de memoria GPU
 vllm serve Qwen/Qwen2.5-Coder-7B-Instruct \
   --host 0.0.0.0 \
   --port 8002 \
-  --gpu-memory-utilization 0.45 \
+  --gpu-memory-utilization 0.55 \
   --max-model-len 2048 \
+  --max-num-seqs 4 \
   --enforce-eager
 ```
 
 ---
 
-## 6. Verificación extremo a extremo desde `Edge`
+## 6. Verificación extremo a extremo desde `Edge` (*Smoke Test*)
 
-Con `FOG` (`192.168.122.187:8001`) y `CLOUD` (`192.168.122.165:8002`) activos, ejecuta desde la consola de `Edge` tanto el descubrimiento de modelos como el *workflow* completo (`scripts/run_edge_workflow.py`):
+Con `FOG` (`192.168.122.187:8001`) y `CLOUD` (`192.168.122.165:8002`) activos, ejecuta desde la consola de `Edge` tanto el descubrimiento de modelos como el *workflow* base (`scripts/run_edge_workflow.py`):
 
 ```bash
 export HIP_VISIBLE_DEVICES="" ROCR_VISIBLE_DEVICES="" CUDA_VISIBLE_DEVICES=""
@@ -211,3 +218,69 @@ curl -s http://${IP_CLOUD}:8002/v1/models | python3 -m json.tool
 # 2. Ejecución del workflow compuesto (Encoders CPU -> Decoders Fog y Cloud)
 python3 /app/scripts/run_edge_workflow.py
 ```
+
+---
+
+## 7. Fase 1: Perfilado de Red (`tc netem`) y Evaluación de SLOs (60 casos)
+
+En esta fase se evalúa el flujo compuesto **RAG ($k_{rr}=2$)** precargando los *Encoders* de forma residente en la RAM de `Edge` y sometiendo los enlaces de `FOG` y `CLOUD` a tres perfiles de latencia controlada frente a tres objetivos de tiempo de respuesta (**SLO**: `1.500 ms`, `3.000 ms` y `5.000 ms`).
+
+### 7.1. Generar el *dataset* sintético estructurado en `Edge`
+Dentro de la consola de **`Edge`**, genera las 4 reglas del manual técnico en inglés y los 60 casos de telemetría (20 `NOMINAL`, 20 `WARNING` y 20 `CRITICAL`):
+```bash
+python3 /app/scripts/generate_synthetic_data.py
+```
+*(Genera `/app/data/manuals/turbine_manual.json` y `/app/data/sensors/synthetic_60_cases.jsonl`).*
+
+### 7.2. Matriz de perfiles de red en GNS3 (`tc netem`)
+> **Importante:** Los comandos `docker exec ... tc qdisc` deben ejecutarse siempre desde una terminal del **equipo anfitrión (`DSAAMD-Ryzen`)**, nunca desde dentro de `Edge`.
+
+| Perfil de red | Retardo en `FOG` (`eth0`) | Retardo en `CLOUD` (`eth0`) | Escenario emulado |
+| :--- | :--- | :--- | :--- |
+| **`P1_LAN`** | `5 ms ± 1 ms` | `25 ms ± 5 ms` | Planta local industrial con salida a nube regional |
+| **`P2_WAN`** | `20 ms ± 4 ms` | `120 ms ± 20 ms` | Subestación remota conectada mediante enlace WAN / 5G |
+| **`P3_CONGESTED`** | `45 ms ± 10 ms` | `280 ms ± 40 ms` | Saturación de red troncal o enlace degradado |
+
+### 7.3. Ejecución secuencial de los tres perfiles
+
+1. **Perfil `P1_LAN`:**
+   * En el **anfitrión (`DSAAMD-Ryzen`)**:
+     ```bash
+     docker exec GNS3.Fog.d4b3366a-40c6-44d0-9533-e1d0767aceb7 tc qdisc replace dev eth0 root netem delay 5ms 1ms
+     docker exec GNS3.Cloud.d4b3366a-40c6-44d0-9533-e1d0767aceb7 tc qdisc replace dev eth0 root netem delay 25ms 5ms
+     ```
+   * En **`Edge`**:
+     ```bash
+     python3 /app/scripts/benchmark_network_slo.py P1_LAN 60
+     ```
+
+2. **Perfil `P2_WAN`:**
+   * En el **anfitrión (`DSAAMD-Ryzen`)**:
+     ```bash
+     docker exec GNS3.Fog.d4b3366a-40c6-44d0-9533-e1d0767aceb7 tc qdisc replace dev eth0 root netem delay 20ms 4ms
+     docker exec GNS3.Cloud.d4b3366a-40c6-44d0-9533-e1d0767aceb7 tc qdisc replace dev eth0 root netem delay 120ms 20ms
+     ```
+   * En **`Edge`**:
+     ```bash
+     python3 /app/scripts/benchmark_network_slo.py P2_WAN 60
+     ```
+
+3. **Perfil `P3_CONGESTED`:**
+   * En el **anfitrión (`DSAAMD-Ryzen`)**:
+     ```bash
+     docker exec GNS3.Fog.d4b3366a-40c6-44d0-9533-e1d0767aceb7 tc qdisc replace dev eth0 root netem delay 45ms 10ms
+     docker exec GNS3.Cloud.d4b3366a-40c6-44d0-9533-e1d0767aceb7 tc qdisc replace dev eth0 root netem delay 280ms 40ms
+     ```
+   * En **`Edge`**:
+     ```bash
+     python3 /app/scripts/benchmark_network_slo.py P3_CONGESTED 60
+     ```
+
+4. **Restaurar enlaces sin retardo artificial (opcional al finalizar):**
+   * En el **anfitrión (`DSAAMD-Ryzen`)**:
+     ```bash
+     docker exec GNS3.Fog.d4b3366a-40c6-44d0-9533-e1d0767aceb7 tc qdisc del dev eth0 root 2>/dev/null || true
+     docker exec GNS3.Cloud.d4b3366a-40c6-44d0-9533-e1d0767aceb7 tc qdisc del dev eth0 root 2>/dev/null || true
+     ```
+
+*(Las trazas detalladas caso a caso se almacenan automáticamente en `/app/logs/map_buckets/bench_<PERFIL>.jsonl` para alimentar las Fases 2 y 3).*
