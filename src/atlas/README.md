@@ -1,5 +1,9 @@
 # Guía de Despliegue: GNS3 + Docker (`rocm/vllm`) para Compound AI (Edge / Fog / Cloud)
 
+<p align="center">
+  <img src="https://github.com/ariegd/gns3-vllm-cascade-continuum/blob/atlas/src/atlas/img/Captura%20desde%202026-12-04%2023-11-16.png" alt="Diagrama del sistema" width="500">
+</p>
+
 Esta guía documenta el flujo reproducible para construir la imagen base con herramientas de red y *Encoders* en GNS3, compartir la caché local de Hugging Face del equipo anfitrión sin duplicar espacio en disco, desplegar una topología **Edge / Fog / Cloud** sobre hardware **AMD Ryzen (ROCm)** siguiendo la arquitectura de **Atlas** (etapas *Encoder* en Edge y motores **vLLM** *Decoder* en Fog y Cloud) y ejecutar el perfilado de red y latencias de **Fase 1**.
 
 ---
