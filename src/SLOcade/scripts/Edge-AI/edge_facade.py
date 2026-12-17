@@ -16,7 +16,7 @@ contra el Edge es, por tanto, la latencia de toda la cascada hasta Qacc.
 
 Cabecera X-Force-Route: edge | fog | cloud  (medida directa de una rama; sin reescalado en Q6).
 
-Entorno: GATEWAY_URL (http://167.155.47.2:8003 por defecto, comprobar), LOG_PATH, SEC_RULES,
+Entorno: GATEWAY_URL (http://167.155.47.1:8003 por defecto, comprobar), LOG_PATH, SEC_RULES,
 EDGE_MODEL_ID, GATEWAY_TIMEOUT, AUDIT_REQUIRE_CITATION, y los de rag.py / router.py.
 Arranque:  uvicorn edge_facade:app --host 0.0.0.0 --port 8000
 """
@@ -38,7 +38,7 @@ from audit import audit
 from rag import Retriever
 from router import Router
 
-GATEWAY_URL = os.environ.get("GATEWAY_URL", "http://167.155.47.2:8003").rstrip("/")
+GATEWAY_URL = os.environ.get("GATEWAY_URL", "http://167.155.47.1:8003").rstrip("/")
 GATEWAY_TIMEOUT = float(os.environ.get("GATEWAY_TIMEOUT", "120"))
 LOG_PATH = Path(os.environ.get("LOG_PATH", "/var/log/slocade/edge.jsonl"))
 MODEL_ID = os.environ.get("EDGE_MODEL_ID", "Qwen/Qwen2.5-Coder-7B-Instruct")

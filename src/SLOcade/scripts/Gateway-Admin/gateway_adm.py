@@ -29,10 +29,10 @@ import httpx
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
-FOG_URL = os.environ.get("FOG_URL", "http://167.155.27.2:8002").rstrip("/")
+FOG_URL = os.environ.get("FOG_URL", "http://167.155.27.2:8001").rstrip("/")
 CLOUD_URL = os.environ.get("CLOUD_URL", "http://167.155.37.2:8002").rstrip("/")
-FOG_MODEL = os.environ.get("FOG_MODEL", "")      # vacio = respeta el model de la peticion
-CLOUD_MODEL = os.environ.get("CLOUD_MODEL", "")
+FOG_MODEL = os.environ.get("FOG_MODEL", "Microsoft/Phi-3.5-mini-instruct")  # id servido por el Fog (comprobado en /v1/models)
+CLOUD_MODEL = os.environ.get("CLOUD_MODEL", "Qwen/Qwen2.5-Coder-7B-Instruct")
 LIM = {
     "fog": {"wait": float(os.environ.get("FOG_MAX_WAITING", "0")), "kv": float(os.environ.get("FOG_MAX_KV", "0.85")),
             "ttft": float(os.environ.get("FOG_MAX_TTFT", "1.0"))},
