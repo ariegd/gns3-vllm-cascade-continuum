@@ -26,8 +26,9 @@ fi
 KEY=$(cat "$KEYFILE")
 
 # codigo HTTP desde dentro de un nodo: con curl (nodos vLLM/IoT) o con el python de un venv (Gateway)
-http()  { docker exec "$1" sh -c "curl -s -o /dev/null -m 3 -w '%{http_code}' '$2'" 2>/dev/null || echo 000; }
-pyhttp(){ docker exec "$1" "$2" -c "import urllib.request as u;print(u.urlopen('$3',timeout=3).status)" 2>/dev/null || echo 000; }
+# (curl imprime 000 y ademas sale con error: por eso no se usa `|| echo 000`, que duplicaba el 000)
+http()  { local c; c=$(docker exec "$1" sh -c "curl -s -o /dev/null -m 3 -w '%{http_code}' '$2'" 2>/dev/null); c=${c: -3}; echo "${c:-000}"; }
+pyhttp(){ local c; c=$(docker exec "$1" "$2" -c "import urllib.request as u;print(u.urlopen('$3',timeout=3).status)" 2>/dev/null); c=${c: -3}; echo "${c:-000}"; }
 
 wait_for() {  # nombre  timeout_s  funcion  args...
   local name=$1 t=$2; shift 2; local i=0
@@ -83,7 +84,11 @@ status() {
   echo "Edge         :8000  $(pyhttp "$EDGE" python3 http://127.0.0.1:8000/healthz)"
   echo "IoT -> Edge  (167.155.17.2:8000/health)  $(http "$IOT" http://167.155.17.2:8000/health)"
   echo "Edge -> Gateway /admission (lo que ve Q1):"
-  docker exec "$EDGE" python3 -c "import urllib.request as u;print(u.urlopen('http://167.155.47.1:8003/admission',timeout=5).read().decode()[:600])" 2>&1 | tail -3
+  docker exec "$EDGE" python3 -c "import urllib.request as u
+try:
+    print(u.urlopen('http://167.155.47.1:8003/admission',timeout=5).read().decode()[:600])
+except Exception as e:
+    print('  el Gateway no responde desde el Edge:', type(e).__name__)" 2>&1 | tail -3
 }
 
 smoke() {
