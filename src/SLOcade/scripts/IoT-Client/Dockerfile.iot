@@ -1,0 +1,9 @@
+# Imagen solo para IoT-Client: v1.3 + GuideLLM en un venv aislado.
+# FROM hereda ENTRYPOINT y CMD de v1.3 (necesarios para /gns3/init.sh).
+# El venv aislado evita tocar las dependencias de vLLM/torch de la imagen base.
+FROM rocm/vllm-net:v1.3-tools
+
+RUN python3 -m venv /opt/guidellm \
+ && /opt/guidellm/bin/pip install --no-cache-dir guidellm \
+ && ln -s /opt/guidellm/bin/guidellm /usr/local/bin/guidellm \
+ && /opt/guidellm/bin/pip freeze | grep -i '^guidellm=='
