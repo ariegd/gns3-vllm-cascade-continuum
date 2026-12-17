@@ -1,0 +1,12 @@
+# Imagen del Fog-vLLM con LiteLLM en un venv propio (/opt/litellm), separado del Python de vLLM.
+# Se construye con red, en el anfitrion, ANTES de aplicar la cadena (en la cadena el Fog no tiene Internet).
+#   docker build -f Dockerfile.fog -t rocm/vllm-net:v1.3-litellm .
+# FROM conserva ENTRYPOINT/CMD de la v1.3 (nunca docker commit).
+FROM rocm/vllm-net:v1.3-tools
+# Python 3.14: el resolutor elige litellm 1.108.32 (la 1.114.0 no tiene ruedas cp314 de todas sus
+# dependencias). a2a-sdk hace falta: sin el, el proxy de LiteLLM no arranca.
+RUN python3 -m venv /opt/litellm \
+ && /opt/litellm/bin/pip install --no-cache-dir "litellm[proxy]==1.108.32" a2a-sdk \
+ && ln -s /opt/litellm/bin/litellm /usr/local/bin/litellm \
+ && /opt/litellm/bin/pip freeze | grep -i '^litellm=='
+COPY litellm_fog.yaml /opt/litellm/litellm_fog.yaml

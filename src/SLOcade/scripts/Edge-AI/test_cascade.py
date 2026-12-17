@@ -41,12 +41,13 @@ async def c(r: Request):
     S["last_max"] = b.get("max_tokens") or b.get("max_completion_tokens")
     if S["mode"] == "fail":
         return JSONResponse({"error": "boom"}, status_code=500)
+    hdr = {"x-litellm-attempted-fallbacks": "1"} if S["mode"] == "overflow" else {}
     text = " ".join(m["content"] if isinstance(m["content"], str) else "".join(p.get("text", "") for p in m["content"])
                     for m in b["messages"])
     v = float(re.search(r"vibration: ([\d.]+)", text).group(1)) if "vibration:" in text else 0.0
     if S["mode"] == "bad": v += 0.7
     msg = f"SEVERITY: NOMINAL\nREASON: {NAME} saw vibration {v:.2f} mm/s." if "vibration:" in text else f"{NAME} answer"
-    return {"choices": [{"message": {"role": "assistant", "content": msg}}]}
+    return JSONResponse({"choices": [{"message": {"role": "assistant", "content": msg}}]}, headers=hdr)
 '''
 open(f"{tmp}/mock.py", "w").write(MOCK)
 
@@ -159,9 +160,13 @@ try:
         raw = b"".join(s.iter_raw()).decode()
     check("J  Streaming emitido tras auditar, con [DONE]", "COMPOUND" in raw and raw.rstrip().endswith("[DONE]"))
 
+    mode(9101); mode(9102, mode="overflow")
+    route, txt = ask(WARNING)
+    check("L  El Fog (con LiteLLM) desborda al Cloud: ruta fog>cloud", route == "fog>cloud", route)
+
     time.sleep(0.5)
     lines = [json.loads(x) for x in open(LOG)]
-    check("K  Log: una linea por peticion con hash y traza de estados", len(lines) == 10 and all(len(l["prompt_sha256"]) == 64 for l in lines))
+    check("K  Log: una linea por peticion con hash y traza de estados", len(lines) == 11 and all(len(l["prompt_sha256"]) == 64 for l in lines))
     seq = lambda l: [t["state"] for t in l["trace"]]
     check("K1 traza NOMINAL = Q0,Q2,Q3,Qacc", seq(lines[0]) == ["Q0", "Q2", "Q3", "Qacc"], str(seq(lines[0])))
     check("K2 traza CRITICAL = Q0,Q2,Q3,Q1,Q6,Qacc", seq(lines[1]) == ["Q0", "Q2", "Q3", "Q1", "Q6", "Qacc"], str(seq(lines[1])))

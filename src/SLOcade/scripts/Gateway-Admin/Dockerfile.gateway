@@ -1,0 +1,13 @@
+# Imagen del Gateway-Adm: la imagen frr actual + Python con fastapi/httpx/uvicorn y LiteLLM.
+# La imagen frr:latest trae python3 3.13 pero no pip ni fastapi. Se construye con red, en el anfitrion:
+#   docker build -f Dockerfile.gateway -t frr:slocade .
+# FROM conserva ENTRYPOINT/CMD de frr:latest (nunca docker commit).
+FROM frr:latest
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends python3-venv \
+ && rm -rf /var/lib/apt/lists/* \
+ && python3 -m venv /opt/slocade \
+ && /opt/slocade/bin/pip install --no-cache-dir fastapi httpx uvicorn "litellm[proxy]==1.108.32" a2a-sdk \
+ && ln -s /opt/slocade/bin/litellm /usr/local/bin/litellm \
+ && /opt/slocade/bin/pip freeze | grep -i -E '^(litellm|fastapi|httpx|uvicorn)=='
+COPY gateway_adm.py /opt/slocade/gateway_adm.py

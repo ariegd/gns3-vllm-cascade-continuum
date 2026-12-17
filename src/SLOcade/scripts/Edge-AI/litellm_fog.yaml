@@ -1,0 +1,24 @@
+# LiteLLM delante del vLLM del Fog. Si el Fog esta cargado o falla, desborda AL CLOUD.
+#   LITELLM_MASTER_KEY=<clave> litellm --config /opt/litellm/litellm_fog.yaml --host 0.0.0.0 --port 8002
+# Los model_name son los ids que sirven vLLM (comprobado en /v1/models), asi el Gateway manda siempre
+# el mismo nombre. Verificado con mocks (LiteLLM 1.108.32): fallback por error y desborde por carga.
+# NO verificado: contra los vLLM reales, streaming, y que el Fog llegue al Cloud por el Gateway.
+model_list:
+  - model_name: Microsoft/Phi-3.5-mini-instruct
+    litellm_params:
+      model: hosted_vllm/Microsoft/Phi-3.5-mini-instruct
+      api_base: http://127.0.0.1:8001/v1
+      api_key: none
+      timeout: 30
+      # "Cargado" = mas de N peticiones en vuelo a traves de este LiteLLM. N=2 es un valor de partida
+      # MIO, sin medir: hay que ajustarlo con la carga real. No mira la cola interna de vLLM.
+      max_parallel_requests: 2
+  - model_name: Qwen/Qwen2.5-Coder-7B-Instruct
+    litellm_params:
+      model: hosted_vllm/Qwen/Qwen2.5-Coder-7B-Instruct
+      api_base: http://167.155.37.2:8002/v1
+      api_key: none
+      timeout: 60
+router_settings:
+  num_retries: 0
+  fallbacks: [{"Microsoft/Phi-3.5-mini-instruct": ["Qwen/Qwen2.5-Coder-7B-Instruct"]}]

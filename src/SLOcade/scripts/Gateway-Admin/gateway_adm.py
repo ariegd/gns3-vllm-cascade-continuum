@@ -14,7 +14,8 @@ reciente tambien. Decision (PROPUESTA, umbrales por entorno):
     Q4 o Q5 fallan/expiran  -> Q5 si procede, si no Qdeg
 Qdeg construye una respuesta extractiva solo con la cinta (lecturas, etiqueta, umbrales).
 
-Entorno: FOG_URL, CLOUD_URL, FOG_MODEL, CLOUD_MODEL, FOG_MAX_WAITING(0), FOG_MAX_KV(0.85),
+Entorno: FOG_URL (generacion; :8002 si hay LiteLLM delante, :8001 si vLLM directo), FOG_METRICS_URL (vLLM del Fog, :8001),
+FOG_API_KEY, CLOUD_URL, FOG_MODEL, CLOUD_MODEL, FOG_MAX_WAITING(0), FOG_MAX_KV(0.85),
 FOG_MAX_TTFT(1.0 s), CLOUD_MAX_WAITING(2), CLOUD_MAX_KV(0.90), CLOUD_MAX_TTFT(3.0 s),
 CLOUD_TIMEOUT(60), METRICS_TIMEOUT(2), FOG_MAX_TOKENS(96).
 Requiere python3 con fastapi, httpx y uvicorn (no esta decidido en que imagen corre).
@@ -31,6 +32,8 @@ from fastapi.responses import JSONResponse
 
 FOG_URL = os.environ.get("FOG_URL", "http://167.155.27.2:8001").rstrip("/")
 CLOUD_URL = os.environ.get("CLOUD_URL", "http://167.155.37.2:8002").rstrip("/")
+FOG_METRICS_URL = os.environ.get("FOG_METRICS_URL", "").rstrip("/") or FOG_URL   # vLLM del Fog (:8001)
+FOG_API_KEY = os.environ.get("FOG_API_KEY", "")   # clave maestra del LiteLLM del Fog (si hay)
 FOG_MODEL = os.environ.get("FOG_MODEL", "Microsoft/Phi-3.5-mini-instruct")  # id servido por el Fog (comprobado en /v1/models)
 CLOUD_MODEL = os.environ.get("CLOUD_MODEL", "Qwen/Qwen2.5-Coder-7B-Instruct")
 LIM = {
@@ -108,13 +111,16 @@ async def generate(level, body, ctx):
         url, timeout, model = CLOUD_URL, CLOUD_TIMEOUT, CLOUD_MODEL
     if model:
         b["model"] = model
+    headers = {"Authorization": f"Bearer {FOG_API_KEY}"} if (level == "fog" and FOG_API_KEY) else {}
     try:
         async with httpx.AsyncClient(timeout=timeout) as c:
-            r = await c.post(f"{url}/v1/chat/completions", json=b)
+            r = await c.post(f"{url}/v1/chat/completions", json=b, headers=headers)
         r.raise_for_status()
-        return r.json()["choices"][0]["message"]["content"]
+        # Si el Fog va detras de LiteLLM y desbordo al Cloud, lo dice esta cabecera
+        fb = int(r.headers.get("x-litellm-attempted-fallbacks", "0") or 0)
+        return r.json()["choices"][0]["message"]["content"], fb
     except (httpx.HTTPError, KeyError, IndexError, ValueError):
-        return None
+        return None, 0
 
 
 def degraded(tape, ctx):
@@ -135,7 +141,7 @@ async def healthz():
 
 @app.get("/admission")
 async def admission():
-    fog, cloud = await asyncio.gather(probe("fog", FOG_URL), probe("cloud", CLOUD_URL))
+    fog, cloud = await asyncio.gather(probe("fog", FOG_METRICS_URL), probe("cloud", CLOUD_URL))
     return {"fog": fog, "cloud": cloud}
 
 
@@ -145,7 +151,7 @@ async def cascade(req: dict):
     body, ctx, tape = req["request"], req.get("context") or [], req.get("tape") or {}
     complexity, force = req.get("complexity", "medium"), req.get("force")
     path = ["Q1"]
-    fog, cloud = await asyncio.gather(probe("fog", FOG_URL), probe("cloud", CLOUD_URL))
+    fog, cloud = await asyncio.gather(probe("fog", FOG_METRICS_URL), probe("cloud", CLOUD_URL))
     adm = {"fog": fog, "cloud": cloud, "complexity": complexity, "force": force}
 
     if force == "fog":
@@ -161,13 +167,16 @@ async def cascade(req: dict):
     answer, upstream = None, "deg"
     if target == "fog":
         path.append("Q4")
-        answer = await generate("fog", body, ctx)
+        answer, fb = await generate("fog", body, ctx)
         upstream = "fog"
+        if answer is not None and fb > 0:      # el LiteLLM del Fog desbordo al Cloud
+            path.append("Q5")
+            upstream = "fog>cloud"
         if answer is None and not force and cloud["libre"]:
             target = "cloud"
     if target == "cloud" and answer is None:
         path.append("Q5")
-        answer = await generate("cloud", body, ctx)
+        answer, _ = await generate("cloud", body, ctx)
         upstream = "cloud"
     if answer is None:
         path.append("Qdeg")
