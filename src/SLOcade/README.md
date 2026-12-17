@@ -24,6 +24,7 @@ Entorno donde se validó (17-12-2026): anfitrión Debian 13 (kernel 6.12.111), A
 ## Índice
 
 - [Tecnologías](#tecnologías)
+- [Guías por nodo](#guías-por-nodo)
 1. [Estado de verificación](#1-estado-de-verificación)
 2. [Arquitectura](#2-arquitectura)
 3. [Cómo funciona el volumen compartido (leer antes de nada)](#3-cómo-funciona-el-volumen-compartido-leer-antes-de-nada)
@@ -63,6 +64,23 @@ Modelos:
 
 ---
 
+## Guías por nodo
+
+Este README cubre lo común a todos los nodos: caché compartida, imagen, volúmenes y vLLM. La puesta en marcha específica de cada nodo va en su propia guía, dentro de `scripts/<nombre del nodo en GNS3>/`. Cada guía nueva se añade a esta tabla con su enlace.
+
+| Nodo | Guía | Estado |
+|---|---|---|
+| IoT-Client | [scripts/IoT-Client/README.md](scripts/IoT-Client/README.md) | Escrita |
+| Cloud-vLLM | `scripts/Cloud-vLLM/` | Pendiente |
+| Fog-vLLM | `scripts/Fog-vLLM/` | Pendiente |
+| Edge-AI | `scripts/Edge-AI/` | Pendiente (el nodo aún no tiene aplicación) |
+| Gateway-Adm | `scripts/Gateway-Adm/` | Pendiente (imagen sin decidir) |
+| FRR-1 | `scripts/FRR-1/` | Pendiente |
+
+Solo la carpeta `scripts/IoT-Client/` está confirmada; los nombres de las demás siguen la misma convención y se pueden cambiar.
+
+---
+
 ## 1. Estado de verificación
 
 | Pieza | Estado |
@@ -70,7 +88,8 @@ Modelos:
 | Cloud-vLLM ve la GPU (`rocminfo` → gfx1151, `torch.cuda.is_available()` → True) | Verificado |
 | Caché `hub` en solo lectura y `logs/cloud` en escritura dentro de Cloud | Verificado (`touch`) |
 | El nodo arranca con volúmenes `ro` (requiere `.gns3_perms`, ver §3) | Verificado en Cloud |
-| vLLM en Cloud | Reserva de memoria vista desde Fog (13.37 GiB libres); la respuesta de `/v1/models` no se ha revisado |
+| vLLM en Cloud | Verificado: `/v1/models` responde 200 con el id `Qwen/Qwen2.5-Coder-7B-Instruct` y GuideLLM completó cargas contra el puerto 8002. Reserva de memoria vista desde Fog (13.37 GiB libres) |
+| IoT-Client: GuideLLM lanza carga contra Cloud y se puntúa el resultado | Verificado (guía del nodo); el destino final, el facade de Edge-AI, aún no existe |
 | vLLM en Fog | Pesos de Phi-3.5 descargados (~7.64 GB); el arranque está pendiente de confirmar |
 | IoT-Client y Edge-AI sin GPU (`torch.cuda.device_count()` = 0) | Pendiente |
 | Conectividad entre nodos (ping, `curl` a los puertos 8001/8002) y filtros de red | Pendiente |
@@ -326,7 +345,7 @@ tail -f /home/dsa/cascade_poc/logs/fog/vllm.log
 ```
 
 - Listo cuando el log dice `Application startup complete`; comprueba con `curl -s localhost:8001/v1/models`.
-- Con `HF_HUB_OFFLINE=1`, vLLM sustituye el nombre del modelo por la ruta del snapshot en la caché. El campo `model` de las peticiones debe coincidir con el nombre que devuelve `/v1/models`, o puedes fijar uno con `--served-model-name`.
+- El campo `model` de las peticiones debe coincidir con el `id` que devuelve `/v1/models`. En Cloud, lanzado como en el §10, devuelve `Qwen/Qwen2.5-Coder-7B-Instruct` (verificado con `curl`); en Fog no se ha comprobado. Si en otro arranque devolviera una ruta de snapshot, se puede fijar el nombre con `--served-model-name`. GuideLLM lo detecta solo a través de `/v1/models`.
 - Los avisos `Failed to open scsi_host root directory…` (ROCm), el de `rope_parameters` y el de `TURBOQUANT` no son errores.
 - Si falla por memoria: baja `--max-num-seqs` o añade `--max-num-batched-tokens 2048`.
 - Si aparece `Memory critical error by agent node-0`, hay que probar el contenedor con `ipc=host` (no verificado en este laboratorio; GNS3 crea los contenedores con `ipc=private`).
