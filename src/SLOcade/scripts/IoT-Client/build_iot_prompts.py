@@ -48,8 +48,9 @@ def make_prompt(ts: str, r: dict) -> str:
         f"- FURN-02 temperature: {r['temperature']:.1f} celsius\n"
         f"- HYD-07 pressure: {r['pressure']:.2f} bar\n"
         f"- PAINT-01 humidity: {r['humidity']:.1f} percent\n"
-        "Classify the overall severity as exactly one of NOMINAL, WARNING, CRITICAL or "
-        "COMPOUND_CRITICAL_FAULT, then justify it in one short sentence quoting the key readings."
+        "Reply in exactly two lines, with no markdown:\n"
+        "SEVERITY: <NOMINAL, WARNING, CRITICAL or COMPOUND_CRITICAL_FAULT>\n"
+        "REASON: <one sentence of at most 20 words quoting the key readings>"
     )
 
 
