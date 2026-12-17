@@ -1,0 +1,338 @@
+# SLOcade: laboratorio GNS3 con vLLM offline y caché de Hugging Face compartida
+
+<p align="center">
+  <img src="img/slocade-arquitectura.svg" alt="Arquitectura lógica de SLOcade: IoT-Client, Edge-AI, Gateway-Adm, Fog-vLLM y Cloud-vLLM sobre una iGPU compartida" width="800">
+</p>
+
+<p align="center"><em>Esquema lógico, no una captura de GNS3. Solo los enlaces del Gateway-Adm con Fog y Cloud llevan las subredes reales de la topología actual; FRR-1 no se representa.</em></p>
+
+Esta guía documenta el flujo reproducible para crear desde cero un laboratorio **IoT / Edge / Fog / Cloud** en GNS3 sobre hardware **AMD Ryzen (ROCm)**: compartir la caché local de Hugging Face del equipo anfitrión con todos los nodos Docker **sin duplicar espacio en disco**, y servir los *decoders* con **vLLM** en modo offline sobre la iGPU (Fog y Cloud), mientras los *encoders* corren en CPU en el nodo Edge.
+
+[![GNS3](https://img.shields.io/badge/GNS3-Docker%20nodes-blue.svg)](https://www.gns3.com/)
+[![Docker](https://img.shields.io/badge/Docker-images-2496ED.svg)](https://www.docker.com/)
+[![ROCm](https://img.shields.io/badge/ROCm-gfx1151-red.svg)](https://rocm.docs.amd.com/)
+[![vLLM](https://img.shields.io/badge/vLLM-OpenAI--compatible-orange.svg)](https://docs.vllm.ai/)
+[![Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-offline%20cache-yellow.svg)](https://huggingface.co/models)
+[![Python](https://img.shields.io/badge/Python-venv-3776AB.svg)](https://www.python.org/)
+
+Entorno donde se validó (17-12-2026): anfitrión Debian 13 (kernel 6.12.111), AMD Ryzen AI Max+ 395 (gfx1151), usuario `dsa`, GNS3 con nodos Docker, vLLM 0.29.1.dev0 dentro de la imagen `rocm/vllm-net:v1.3-tools`.
+
+> Lo marcado como **(no verificado)** no se ha comprobado en este laboratorio.
+
+---
+
+## Índice
+
+- [Tecnologías](#tecnologías)
+1. [Estado de verificación](#1-estado-de-verificación)
+2. [Arquitectura](#2-arquitectura)
+3. [Cómo funciona el volumen compartido (leer antes de nada)](#3-cómo-funciona-el-volumen-compartido-leer-antes-de-nada)
+4. [Preparar el anfitrión](#4-preparar-el-anfitrión)
+5. [Descargar los modelos (en el anfitrión, con red)](#5-descargar-los-modelos-en-el-anfitrión-con-red)
+6. [Imagen Docker](#6-imagen-docker)
+7. [Crear el proyecto en GNS3](#7-crear-el-proyecto-en-gns3)
+8. [Montar los volúmenes en cada nodo](#8-montar-los-volúmenes-en-cada-nodo)
+9. [Arrancar y comprobar un nodo](#9-arrancar-y-comprobar-un-nodo)
+10. [Lanzar vLLM en modo offline](#10-lanzar-vllm-en-modo-offline)
+11. [Lista rápida para un nodo nuevo](#11-lista-rápida-para-un-nodo-nuevo)
+12. [Problemas conocidos](#12-problemas-conocidos)
+13. [Seguridad y limpieza](#13-seguridad-y-limpieza)
+
+---
+
+## Tecnologías
+
+| Tecnología | Para qué se usa aquí | Notas |
+|---|---|---|
+| [GNS3](https://www.gns3.com/) con nodos Docker | Topología, consolas telnet y filtros de paquetes por enlace (retardo, jitter, pérdida) | Los nodos se crean con privilegios totales; los filtros no limitan ancho de banda (para eso, `tc`) |
+| [Docker](https://www.docker.com/) | Imágenes `rocm/vllm-net` (base `rocm/vllm`) y `frr:latest` | `v1.3-tools` es la imagen vigente (§6) |
+| [ROCm](https://rocm.docs.amd.com/) sobre AMD Ryzen AI Max+ 395 | Acceso a la iGPU (`gfx1151`) desde los contenedores | Verificado: `rocminfo` ve `gfx1151` y `torch.cuda.is_available()` da True |
+| [vLLM](https://docs.vllm.ai/) 0.29.1.dev0 | Servidor HTTP compatible con la API de OpenAI para los *decoders* de Fog y Cloud | Versión observada dentro de la imagen, con Python 3.14 |
+| [Hugging Face Hub](https://huggingface.co/) (caché offline) | Modelos en el anfitrión, compartidos en solo lectura | `HF_HUB_OFFLINE=1`; `snapshot_download` para descargar |
+| `mount --bind` y `/etc/fstab` | Compartir la caché del anfitrión con cada nodo sin copiarla | Requiere un `.gns3_perms` vacío en los orígenes `ro` (§3) |
+| [FRRouting](https://frrouting.org/) (`frr:latest`) | Gateway-Adm y FRR-1 | Que `frr:latest` pueda ejecutar el control de admisión no está verificado |
+| Python (`venv`) | Descarga de modelos en el anfitrión con `huggingface_hub` | El `pip` global de Debian suele estar bloqueado |
+
+Modelos:
+
+| Rol | Modelo | Dónde |
+|---|---|---|
+| *Decoder* profundo | `Qwen/Qwen2.5-Coder-7B-Instruct` | Cloud-vLLM |
+| *Decoder* ligero | `Microsoft/Phi-3.5-mini-instruct` | Fog-vLLM |
+| *Encoders* | `BAAI/bge-reranker-base`, `cross-encoder/ms-marco-MiniLM-L-6-v2`, `distilbert/distilbert-base-uncased`, `sentence-transformers/all-MiniLM-L6-v2` | Edge-AI (CPU); están en la caché del laboratorio, su uso en el flujo no se ha verificado |
+
+---
+
+## 1. Estado de verificación
+
+| Pieza | Estado |
+|---|---|
+| Cloud-vLLM ve la GPU (`rocminfo` → gfx1151, `torch.cuda.is_available()` → True) | Verificado |
+| Caché `hub` en solo lectura y `logs/cloud` en escritura dentro de Cloud | Verificado (`touch`) |
+| El nodo arranca con volúmenes `ro` (requiere `.gns3_perms`, ver §3) | Verificado en Cloud |
+| vLLM en Cloud | Reserva de memoria vista desde Fog (13.37 GiB libres); la respuesta de `/v1/models` no se ha revisado |
+| vLLM en Fog | Pesos de Phi-3.5 descargados (~7.64 GB); el arranque está pendiente de confirmar |
+| IoT-Client y Edge-AI sin GPU (`torch.cuda.device_count()` = 0) | Pendiente |
+| Conectividad entre nodos (ping, `curl` a los puertos 8001/8002) y filtros de red | Pendiente |
+
+## 2. Arquitectura
+
+| Nodo | Imagen | Función | GPU / puerto |
+|---|---|---|---|
+| Cloud-vLLM | `rocm/vllm-net:v1.3-tools` | Decoder profundo, `Qwen/Qwen2.5-Coder-7B-Instruct` | `--gpu-memory-utilization 0.57`, puerto 8002 |
+| Fog-vLLM | `rocm/vllm-net:v1.3-tools` | Decoder ligero, `Microsoft/Phi-3.5-mini-instruct` | `0.35`, puerto 8001 |
+| Edge-AI | `rocm/vllm-net:v1.3-tools` | Encoders en CPU | sin GPU |
+| IoT-Client | `rocm/vllm-net:v1.3-tools` | Cliente / generador de carga | sin GPU |
+| Gateway-Adm | `frr:latest` | Router entre Fog y Cloud | no aplica |
+| FRR-1 | `frr:latest` | Router | no aplica |
+
+Direccionamiento de la última topología: Gateway-Adm `eth1` → Fog en `167.155.27.0/24`, `eth2` → Cloud en `167.155.37.0/24` (Cloud = `167.155.37.2`). Ese rango **no es privado**: se recomienda usar `10.10.x.x` en proyectos nuevos.
+
+Memoria de la GPU: `torch.cuda.mem_get_info()` devuelve ~31.2 GiB totales (33,525,067,776 B). vLLM calcula `--gpu-memory-utilization` sobre esa cifra: Cloud 0.57 ≈ 17.8 GiB, Fog 0.35 ≈ 10.9 GiB. Si no te basta, no se puede dar por hecho que vLLM use el resto de la GTT (no verificado).
+
+## 3. Cómo funciona el volumen compartido (leer antes de nada)
+
+1. `extra_volumes` en GNS3 **solo declara rutas dentro del contenedor**. No monta nada del anfitrión.
+2. Para cada ruta declarada, GNS3 usa la carpeta `<proyecto>/project-files/docker/<node_id><ruta>` y la expone en el contenedor como `/gns3volumes<ruta>`.
+3. Para compartir la caché hay que hacer `mount --bind` de la carpeta real del anfitrión **encima** de esa carpeta del proyecto, con el nodo **parado** (si el nodo ya estaba en marcha, no ve el montaje nuevo hasta reiniciarlo; no verificado).
+4. Al arrancar, `/gns3/init.sh` recorre cada volumen. Si no existe `/gns3volumes<ruta>/.gns3_perms`, copia el contenido original de la imagen y crea ese archivo. En un montaje `ro` el `cp` y el `touch` fallan con `Read-only file system`, y el contenedor sale con código 0 antes de lanzar la consola.
+5. **Solución:** crear un `.gns3_perms` vacío en la carpeta de origen del anfitrión antes de montarla en `ro`. Con el archivo presente, `init.sh` se salta la copia.
+6. Se monta solo `~/.cache/huggingface/hub`, **no** `~/.cache/huggingface` entero: esa carpeta puede contener el token de Hugging Face.
+
+## 4. Preparar el anfitrión
+
+```bash
+mkdir -p /home/dsa/cascade_poc/{datasets,configs,app_gateway,app_edge}
+mkdir -p /home/dsa/cascade_poc/logs/{iot,edge,gateway,fog,cloud}
+```
+
+Crear el marcador vacío en **cada carpeta de origen que se monte en `ro`**:
+
+```bash
+for d in \
+  /home/dsa/.cache/huggingface/hub \
+  /home/dsa/cascade_poc/datasets \
+  /home/dsa/cascade_poc/configs \
+  /home/dsa/cascade_poc/app_gateway \
+  /home/dsa/cascade_poc/app_edge ; do
+  [ -d "$d" ] && touch "$d/.gns3_perms" && echo "ok  $d" || echo "NO  $d"
+done
+```
+
+Si IoT-Client monta una carpeta de modelo concreta (p. ej. `hub/models--Qwen--Qwen2.5-Coder-7B-Instruct`), también necesita su `.gns3_perms` dentro de esa carpeta. El archivo vacío no afecta a vLLM ni a `from_pretrained`; en un escaneo de la caché de Hugging Face podría aparecer como aviso (no verificado).
+
+## 5. Descargar los modelos (en el anfitrión, con red)
+
+Los nodos no tienen red y la caché va en solo lectura, así que todo se descarga fuera.
+
+```bash
+python3 -m venv ~/venvs/hf          # si falla por ensurepip: sudo apt install python3-venv
+~/venvs/hf/bin/pip install -U huggingface_hub
+
+HF_HUB_OFFLINE=0 ~/venvs/hf/bin/python - <<'EOF'
+from huggingface_hub import snapshot_download
+for repo, rev in [
+    ("Microsoft/Phi-3.5-mini-instruct", "2fe192450127e6a83f7441aef6e3ca586c338b77"),
+    ("Qwen/Qwen2.5-Coder-7B-Instruct", None),
+]:
+    p = snapshot_download(
+        repo, revision=rev,
+        cache_dir="/home/dsa/.cache/huggingface/hub",
+        allow_patterns=["*.safetensors", "*.json", "tokenizer*", "*.txt", "*.model"],
+    )
+    print(p)
+EOF
+```
+
+Reglas aprendidas:
+
+- **Las mayúsculas del repositorio cuentan.** La carpeta de la caché es `models--Microsoft--Phi-3.5-mini-instruct`; offline, `Microsoft/...` resuelve y `microsoft/...` no. Descarga y sirve siempre con el mismo nombre.
+- **Comprobar que hay pesos, no solo configuración.** Que un modelo "resuelva" offline no prueba que los `*.safetensors` estén. Con Phi faltaban y vLLM falló con `Cannot find any model weights`.
+  ```bash
+  S=/home/dsa/.cache/huggingface/hub/models--Microsoft--Phi-3.5-mini-instruct
+  ls -lL $S/snapshots/*/ | grep -E 'safetensors|index'     # Phi: dos shards, ~7.64 GB en total
+  ```
+- Los pesos pueden quedar dentro del snapshot y no en `blobs/`; no uses `du` sobre `blobs` como prueba (usa `du -shL $S/snapshots`).
+- `IncompleteSnapshotError` en Qwen es inofensivo si solo faltan README, LICENSE o `.gitattributes` excluidos por `allow_patterns`.
+- Dentro de los contenedores, el uid 1000 se muestra como `ubuntu`; en el anfitrión es `dsa`. Son los mismos archivos.
+
+## 6. Imagen Docker
+
+Usa la imagen existente `rocm/vllm-net:v1.3-tools`. Comprueba su configuración:
+
+```bash
+docker inspect rocm/vllm-net:v1.3-tools --format 'Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}}'
+# esperado: Entrypoint=["/gns3/init.sh","/gns3/init.sh","/gns3/init.sh"]  Cmd=["/bin/bash"]
+```
+
+Requisitos de la imagen para que el nodo no se pare nada más arrancar ni oculte la GPU:
+
+- **Comando de arranque interactivo** (`Cmd=["/bin/bash"]`). Una imagen creada con `docker commit` de un contenedor que ejecutó otro comando hereda ese comando; así, `v1.2-tools` terminaba tras un `sed` con código 0.
+- **Sin `*_VISIBLE_DEVICES=""` en `/root/.bashrc`.** Una línea heredada de un nodo IoT (`export HIP_VISIBLE_DEVICES="" ROCR_VISIBLE_DEVICES="" CUDA_VISIBLE_DEVICES=""`) escondía la GPU en las consolas interactivas de GNS3, aunque `docker run ... bash -c` la viera. Comprobación: `grep -c VISIBLE_DEVICES /root/.bashrc` debe dar 0.
+
+Para cambios futuros no uses `docker commit`. Parte de la imagen vigente:
+
+```dockerfile
+FROM rocm/vllm-net:v1.3-tools
+# RUN ... (los cambios); Entrypoint y Cmd se heredan si solo añades RUN
+```
+
+```bash
+docker build -t rocm/vllm-net:v1.4-tools .
+```
+
+No está documentado aquí cómo se creó la imagen base `v1.1-tools` (herramientas de red incluidas).
+
+Probar una imagen fuera de GNS3: su entrypoint es de GNS3 (`/gns3/init.sh` no existe fuera), usa `docker run --rm -it --entrypoint /bin/bash <imagen>`. Para ver la GPU añade `--device /dev/kfd --device /dev/dri` y el grupo que corresponda (`--group-add 992` en este equipo).
+
+## 7. Crear el proyecto en GNS3
+
+Se recomiendan **dos templates** (Edit → Docker containers):
+
+| Template | Imagen | Environment (una por línea) |
+|---|---|---|
+| `vllm-gpu` (Cloud, Fog) | `rocm/vllm-net:v1.3-tools` | `HF_HUB_CACHE=/home/dsa/.cache/huggingface/hub`<br>`HF_HUB_OFFLINE=1`<br>`HF_HOME=/tmp/hf` |
+| `vllm-nogpu` (IoT, Edge) | `rocm/vllm-net:v1.3-tools` | las tres anteriores más<br>`HIP_VISIBLE_DEVICES=`<br>`ROCR_VISIBLE_DEVICES=`<br>`CUDA_VISIBLE_DEVICES=` |
+
+- `HF_HUB_OFFLINE=1` evita que vLLM intente salir a la red; `HF_HOME=/tmp/hf` da una ruta escribible al resto de datos de Hugging Face, ya que la caché de modelos es de solo lectura.
+- El template se copia al crear el nodo: editarlo después no cambia los nodos ya creados (según entiendo; no verificado).
+- Fija **memoria y CPUs** por nodo. La suma de límites debe quedar bajo la memoria utilizable de la GPU/GTT del equipo (en el laboratorio, ~62 GiB con `amdgpu.gttsize=65536`); una configuración de 4+8+4+16+32 GB la superaba.
+
+**Extra volumes** por nodo (rutas dentro del contenedor):
+
+| Nodo | Volúmenes |
+|---|---|
+| Cloud-vLLM | `/home/dsa/.cache/huggingface/hub` (ro), `/home/dsa/cascade_poc/logs/cloud` (rw) |
+| Fog-vLLM | `/home/dsa/.cache/huggingface/hub` (ro), `/home/dsa/cascade_poc/logs/fog` (rw) |
+| Edge-AI | `hub` (ro), `/home/dsa/cascade_poc/datasets` (ro), `.../configs` (ro), `.../app_edge` (ro), `.../logs/edge` (rw) |
+| IoT-Client | `.../datasets` (ro), carpeta del modelo Qwen en `hub` (ro), `.../logs/iot` (rw) |
+| Gateway-Adm | `.../configs` (ro), `.../app_gateway` (ro), `.../logs/gateway` (rw) |
+
+Cambiar la imagen en un proyecto ya existente (con el proyecto **cerrado** en GNS3):
+
+```bash
+cd /home/dsa/GNS3/projects/<PROJ-UUID>
+F=SLOcade.gns3
+cp -a "$F" "$F.bak-$(date +%F-%H%M)"
+jq '.topology.nodes |= map(if (.name=="Cloud-vLLM" or .name=="Fog-vLLM" or .name=="IoT-Client" or .name=="Edge-AI")
+    then .properties.image="rocm/vllm-net:v1.3-tools" else . end)' "$F" > "$F.new" \
+  && jq . "$F.new" >/dev/null && mv "$F.new" "$F"
+```
+
+Filtra por nombre: un filtro por `node_type=="docker"` cambiaría también los nodos `frr:latest`.
+
+## 8. Montar los volúmenes en cada nodo
+
+Con los nodos creados y **parados**.
+
+Manual, para un nodo y un volumen:
+
+```bash
+PROJ_DIR=/home/dsa/GNS3/projects/<PROJ-UUID>
+NODE_ID=$(jq -r '.topology.nodes[] | select(.name=="Cloud-vLLM") | .node_id' "$PROJ_DIR"/*.gns3)
+DST="$PROJ_DIR/project-files/docker/$NODE_ID/home/dsa/.cache/huggingface/hub"
+
+sudo mkdir -p "$DST"
+sudo mount --bind /home/dsa/.cache/huggingface/hub "$DST"
+sudo mount -o remount,bind,ro "$DST"
+findmnt -o TARGET,SOURCE,OPTIONS "$DST"      # OPTIONS debe incluir ro
+```
+
+Para los volúmenes `rw` (logs) basta el `mount --bind` sin el remount.
+
+Automatizado: `bind_gns3.sh` (ajusta `PROJ`, `HF_HUB`, `POC` y la tabla `VOLS` por nombre de nodo). Debe ejecutar el `touch .gns3_perms` del §4 antes de cada montaje `ro`; si tu versión no lo hace, lanza antes el bloque del §4. Añade una entrada a `VOLS` por cada nodo nuevo.
+
+Persistencia tras reiniciar el anfitrión: una línea en `/etc/fstab` por montaje, con `nofail` para que un montaje ausente no bloquee el arranque:
+
+```
+/home/dsa/.cache/huggingface/hub  <DST>  none  bind,ro,nofail  0 0
+```
+
+Después de editar `fstab`: `sudo systemctl daemon-reload && sudo mount <DST>` y vuelve a comprobar con `findmnt` que sale `ro`.
+
+## 9. Arrancar y comprobar un nodo
+
+Arranca el nodo desde GNS3. El cuadrado verde **solo indica que GNS3 envió `start`**: GNS3 no vuelve a comprobar si el contenedor sigue vivo.
+
+```bash
+docker ps --filter name=GNS3 --format '{{.Names}}  {{.Image}}  {{.Status}}'     # debe estar Up
+```
+
+Dentro del nodo (consola telnet o `docker exec -it <contenedor> bash`):
+
+```bash
+touch /home/dsa/.cache/huggingface/hub/x                  # debe fallar: Read-only file system
+touch /home/dsa/cascade_poc/logs/cloud/x && echo logs OK && rm /home/dsa/cascade_poc/logs/cloud/x
+rocminfo | grep -m1 gfx                                   # gfx1151 (nodos con GPU)
+python3 -c "import torch;print(torch.cuda.is_available(), torch.cuda.mem_get_info())"
+```
+
+## 10. Lanzar vLLM en modo offline
+
+Orden: **primero Cloud, después Fog**. Cada instancia ignora la memoria que ya usa la otra y solo comprueba que lo pedido quepa en lo libre al arrancar. Antes de lanzar Fog, confirma desde su nodo que Cloud ya reservó su parte (en el laboratorio quedaron ~13.37 GiB libres):
+
+```bash
+python3 -c "import torch;print(torch.cuda.mem_get_info())"
+```
+
+Cloud (puerto 8002):
+
+```bash
+nohup vllm serve Qwen/Qwen2.5-Coder-7B-Instruct \
+  --host 0.0.0.0 --port 8002 \
+  --dtype bfloat16 --max-model-len 4096 --max-num-seqs 4 \
+  --gpu-memory-utilization 0.57 --enforce-eager \
+  > /home/dsa/cascade_poc/logs/cloud/vllm.log 2>&1 &
+tail -f /home/dsa/cascade_poc/logs/cloud/vllm.log
+```
+
+Fog (puerto 8001):
+
+```bash
+nohup vllm serve Microsoft/Phi-3.5-mini-instruct \
+  --host 0.0.0.0 --port 8001 \
+  --dtype bfloat16 --max-model-len 4096 --max-num-seqs 4 \
+  --gpu-memory-utilization 0.35 --enforce-eager \
+  > /home/dsa/cascade_poc/logs/fog/vllm.log 2>&1 &
+tail -f /home/dsa/cascade_poc/logs/fog/vllm.log
+```
+
+- Listo cuando el log dice `Application startup complete`; comprueba con `curl -s localhost:8001/v1/models`.
+- Con `HF_HUB_OFFLINE=1`, vLLM sustituye el nombre del modelo por la ruta del snapshot en la caché. El campo `model` de las peticiones debe coincidir con el nombre que devuelve `/v1/models`, o puedes fijar uno con `--served-model-name`.
+- Los avisos `Failed to open scsi_host root directory…` (ROCm), el de `rope_parameters` y el de `TURBOQUANT` no son errores.
+- Si falla por memoria: baja `--max-num-seqs` o añade `--max-num-batched-tokens 2048`.
+- Si aparece `Memory critical error by agent node-0`, hay que probar el contenedor con `ipc=host` (no verificado en este laboratorio; GNS3 crea los contenedores con `ipc=private`).
+
+## 11. Lista rápida para un nodo nuevo
+
+1. Crear el nodo desde el template (`vllm-gpu` o `vllm-nogpu`); GNS3 crea el contenedor.
+2. Añadir sus volúmenes a `VOLS` de `bind_gns3.sh`.
+3. Crear los `.gns3_perms` vacíos en los orígenes `ro` (§4).
+4. Con el nodo parado, ejecutar `bind_gns3.sh` y verificar con `findmnt` que sale `ro`.
+5. Arrancar el nodo y comprobar con `docker ps` que sigue `Up` (§9).
+6. Probar `touch` en `hub` (debe fallar) y en `logs` (debe funcionar), y la GPU según corresponda.
+
+## 12. Problemas conocidos
+
+| Síntoma | Causa | Qué hacer |
+|---|---|---|
+| El nodo está verde en GNS3 pero no sale en `docker ps` | El contenedor terminó; GNS3 no lo vuelve a comprobar | `docker ps -a`, `docker inspect <c> --format '{{.State.Status}} exit={{.State.ExitCode}}'` y `docker logs -t --since 15m <c>` |
+| `Exited (0)` y el log dice `cp: can't preserve … Read-only file system` y `can't open …/.gns3_perms` | Falta `.gns3_perms` en un volumen `ro` | Crear el archivo vacío en el origen (§4) |
+| `Exited (0)` sin ninguna línea nueva en el log | El `Cmd` de la imagen termina enseguida (imagen creada con `docker commit`) | Revisar `Entrypoint`/`Cmd` (§6) y reconstruir con Dockerfile |
+| `rocminfo` vacío o `torch.cuda.is_available()` False en una consola de GNS3 | `*_VISIBLE_DEVICES=""` en `/root/.bashrc` o en el `Environment` del nodo | Quitar esas líneas (nodos con GPU); `grep -c VISIBLE_DEVICES /root/.bashrc` debe dar 0 |
+| `Cannot find any model weights with …/snapshots/<hash>` | El snapshot tiene configuración pero no los `*.safetensors` | Completar la descarga en el anfitrión (§5) |
+| `microsoft/...` no resuelve offline y `Microsoft/...` sí | La caché distingue mayúsculas | Usar el nombre exacto de la carpeta `models--<Org>--<Nombre>` |
+| `docker run` de una imagen nacida en GNS3 falla con `/gns3/init.sh: no such file` | El entrypoint es de GNS3 | `--entrypoint /bin/bash` |
+| `docker logs` muestra un error "viejo" | `docker logs` acumula las ejecuciones anteriores | `docker logs -t --since 15m` y comparar con la hora de salida (`.State.FinishedAt`) |
+
+## 13. Seguridad y limpieza
+
+- Monta solo `hub`, en `ro`. No montes `~/.cache/huggingface` completo: puede contener el token.
+- Un proyecto antiguo (`d4b3366a-…`) montaba `/home/dsa/.cache/huggingface` entero en `rw`. Si sigues teniendo montajes así, revísalos y desmóntalos cuando ningún contenedor los use:
+  ```bash
+  findmnt -rn -o TARGET,OPTIONS | grep "project-files/docker"
+  grep <PROJ-UUID-antiguo> /etc/fstab
+  sudo umount <TARGET>     # y borra la línea de /etc/fstab
+  ```
+- Los contenedores de GNS3 se crean con privilegios totales (`priv=true`, `caps=ALL`). No expongas sus puertos fuera del laboratorio.
+- Haz copia del `.gns3` antes de editarlo (`cp -a`) y edítalo siempre con el proyecto cerrado.
