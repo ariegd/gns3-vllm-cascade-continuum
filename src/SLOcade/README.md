@@ -1,10 +1,10 @@
 # SLOcade: laboratorio GNS3 con vLLM offline y caché de Hugging Face compartida
 
 <p align="center">
-  <img src="img/slocade-arquitectura.svg" alt="Arquitectura lógica de SLOcade: IoT-Client, Edge-AI, Gateway-Adm, Fog-vLLM y Cloud-vLLM sobre una iGPU compartida" width="800">
+  <img src="img/slocade-arquitectura.svg" alt="Topología en cadena de SLOcade: IoT-Client, FRR-1, Edge-AI, Gateway-Adm, y Fog-vLLM y Cloud-vLLM sobre una iGPU compartida" width="800">
 </p>
 
-<p align="center"><em>Esquema lógico, no una captura de GNS3. Solo los enlaces del Gateway-Adm con Fog y Cloud llevan las subredes reales de la topología actual; FRR-1 no se representa.</em></p>
+<p align="center"><em>Esquema de la topología en cadena (no es una captura de GNS3). Las subredes de cada enlace están en la tabla del §2.</em></p>
 
 Esta guía documenta el flujo reproducible para crear desde cero un laboratorio **IoT / Edge / Fog / Cloud** en GNS3 sobre hardware **AMD Ryzen (ROCm)**: compartir la caché local de Hugging Face del equipo anfitrión con todos los nodos Docker **sin duplicar espacio en disco**, y servir los *decoders* con **vLLM** en modo offline sobre la iGPU (Fog y Cloud), mientras los *encoders* corren en CPU en el nodo Edge.
 
@@ -74,6 +74,7 @@ Modelos:
 | vLLM en Fog | Pesos de Phi-3.5 descargados (~7.64 GB); el arranque está pendiente de confirmar |
 | IoT-Client y Edge-AI sin GPU (`torch.cuda.device_count()` = 0) | Pendiente |
 | Conectividad entre nodos (ping, `curl` a los puertos 8001/8002) y filtros de red | Pendiente |
+| Topología en cadena y aislamiento sin atajos (§2) | Pendiente: la cadena está decidida y falta aplicarla en GNS3 y probarla |
 
 ## 2. Arquitectura
 
@@ -82,11 +83,37 @@ Modelos:
 | Cloud-vLLM | `rocm/vllm-net:v1.3-tools` | Decoder profundo, `Qwen/Qwen2.5-Coder-7B-Instruct` | `--gpu-memory-utilization 0.57`, puerto 8002 |
 | Fog-vLLM | `rocm/vllm-net:v1.3-tools` | Decoder ligero, `Microsoft/Phi-3.5-mini-instruct` | `0.35`, puerto 8001 |
 | Edge-AI | `rocm/vllm-net:v1.3-tools` | Encoders en CPU | sin GPU |
-| IoT-Client | `rocm/vllm-net:v1.3-tools` | Cliente / generador de carga | sin GPU |
-| Gateway-Adm | `frr:latest` | Router entre Fog y Cloud | no aplica |
-| FRR-1 | `frr:latest` | Router | no aplica |
+| IoT-Client | `rocm/vllm-net:v1.3-tools` | Cliente / generador de carga (GuideLLM) | sin GPU |
+| Gateway-Adm | `frr:latest` (provisional) | Q1: admisión entre Edge y los decoders; en la cadena ya no reenvía tráfico IP | no aplica |
+| FRR-1 | `frr:latest` | Único router: une IoT-Client y Edge-AI | no aplica |
 
-Direccionamiento de la última topología: Gateway-Adm `eth1` → Fog en `167.155.27.0/24`, `eth2` → Cloud en `167.155.37.0/24` (Cloud = `167.155.37.2`). Ese rango **no es privado**: se recomienda usar `10.10.x.x` en proyectos nuevos.
+Enlaces de la topología en cadena (IoT-Client ⇄ FRR-1 ⇄ Edge-AI ⇄ Gateway-Adm ⇄ Fog-vLLM y Cloud-vLLM; cada enlace es una subred):
+
+| Enlace | Subred | Interfaces |
+|---|---|---|
+| IoT-Client ⇄ FRR-1 | `167.155.7.0/24` | IoT `eth0` · FRR-1 `eth0` |
+| FRR-1 ⇄ Edge-AI | `167.155.17.0/24` | FRR-1 `eth1` · Edge `eth0` |
+| Edge-AI ⇄ Gateway-Adm | `167.155.47.0/24` | Edge `eth1` · Gateway `eth0` (subred que antes unía FRR-1 y Gateway-Adm; asignación propuesta) |
+| Gateway-Adm ⇄ Fog-vLLM | `167.155.27.0/24` | Gateway `eth1` · Fog `eth0` |
+| Gateway-Adm ⇄ Cloud-vLLM | `167.155.37.0/24` | Gateway `eth2` · Cloud `eth0` (Cloud = `167.155.37.2`) |
+
+Ese rango `167.155.0.0/16` **no es privado**: se recomienda usar `10.10.x.x` en proyectos nuevos.
+
+Antes la topología era una estrella, con FRR-1 en el centro y IoT-Client, Edge-AI y Gateway-Adm colgando de él. Se cambió a cadena para que el camino físico coincida con el lógico. Reglas de la cadena (diseño, **pendiente de aplicar en GNS3 y de verificar**):
+
+- **Adaptadores:** Edge-AI 2 (`eth0` hacia FRR-1, `eth1` hacia Gateway-Adm) y Gateway-Adm 3. FRR-1 usa `eth0` y `eth1`; su `eth2` queda sin conectar.
+- **Camino lógico = camino físico:** IoT-Client → Edge-AI → Gateway-Adm → Fog-vLLM o Cloud-vLLM. Para que no haya atajos, ningún nodo salvo FRR-1 debe reenviar tráfico IP (`sysctl net.ipv4.ip_forward` = 0 en Edge-AI y Gateway-Adm). Si el Gateway reenviara, Edge-AI podría llegar a Fog y a Cloud saltándose la admisión (Q1) añadiendo una ruta.
+- **Aplicación:** Edge-AI llama al Gateway-Adm, y este a Fog y Cloud, como proxies HTTP y no por enrutado IP. Falta decidir la imagen del Gateway-Adm: no está verificado que `frr:latest` incluya Python.
+- **Perfiles de red por enlace:** `tc netem` actúa sobre la salida de cada interfaz, así que un enlace simétrico necesita la regla en sus dos extremos.
+- **Respuesta local:** una respuesta resuelta en Q3 no pasa por el Gateway, pero sí por Q6 antes de `Qacc`.
+
+Comprobación de la cadena (`ping` solo prueba alcance L3):
+
+| Desde | Debe responder | No debe responder |
+|---|---|---|
+| IoT-Client | Edge-AI (`167.155.17.x`) | Gateway-Adm, Fog, Cloud |
+| Edge-AI | Gateway-Adm (`167.155.47.x`) | Fog, Cloud |
+| Gateway-Adm | Fog, Cloud | IoT-Client |
 
 Memoria de la GPU: `torch.cuda.mem_get_info()` devuelve ~31.2 GiB totales (33,525,067,776 B). vLLM calcula `--gpu-memory-utilization` sobre esa cifra: Cloud 0.57 ≈ 17.8 GiB, Fog 0.35 ≈ 10.9 GiB. Si no te basta, no se puede dar por hecho que vLLM use el resto de la GTT (no verificado).
 
@@ -196,6 +223,7 @@ Se recomiendan **dos templates** (Edit → Docker containers):
 
 - `HF_HUB_OFFLINE=1` evita que vLLM intente salir a la red; `HF_HOME=/tmp/hf` da una ruta escribible al resto de datos de Hugging Face, ya que la caché de modelos es de solo lectura.
 - El template se copia al crear el nodo: editarlo después no cambia los nodos ya creados (según entiendo; no verificado).
+- **Adaptadores de red** por nodo: Edge-AI 2, Gateway-Adm 3 y el resto 1. Se cambian con el nodo parado (Configure → Network).
 - Fija **memoria y CPUs** por nodo. La suma de límites debe quedar bajo la memoria utilizable de la GPU/GTT del equipo (en el laboratorio, ~62 GiB con `amdgpu.gttsize=65536`); una configuración de 4+8+4+16+32 GB la superaba.
 
 **Extra volumes** por nodo (rutas dentro del contenedor):
