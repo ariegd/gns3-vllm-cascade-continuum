@@ -163,7 +163,7 @@ async def chat(request: Request):
             if final is None:
                 return JSONResponse({"error": "gateway inalcanzable"}, status_code=502)
         else:
-            step("Q1", path=res["path"], upstream=res["upstream"], admision=res.get("admission"), timing=res.get("timing"))
+            step("Q1", path=res["path"], upstream=res["upstream"], admision=res.get("admission"), timing=res.get("timing"), usage=res.get("usage"))
             # ---- Q6 ----
             aud = audit(res["answer"], readings, label)
             step("Q6", ok=aud["ok"], razones=aud["reasons"], citadas=aud["cited"],
@@ -173,7 +173,7 @@ async def chat(request: Request):
                 step("Q5", motivo="reescalado_desde_Q4")
                 res = await call_gateway({**payload, "force": "cloud"})
                 if res is not None:
-                    step("Q1", path=res["path"], upstream=res["upstream"], admision=res.get("admission"), timing=res.get("timing"))
+                    step("Q1", path=res["path"], upstream=res["upstream"], admision=res.get("admission"), timing=res.get("timing"), usage=res.get("usage"))
                     aud = audit(res["answer"], readings, label)
                     step("Q6", ok=aud["ok"], razones=aud["reasons"], citadas=aud["cited"],
                          etiqueta_corregida=aud["label_corrected"], aplica=aud["applies"])

@@ -118,9 +118,13 @@ async def generate(level, body, ctx):
         r.raise_for_status()
         # Si el Fog va detras de LiteLLM y desbordo al Cloud, lo dice esta cabecera
         fb = int(r.headers.get("x-litellm-attempted-fallbacks", "0") or 0)
-        return r.json()["choices"][0]["message"]["content"], fb
+        j = r.json()
+        u = j.get("usage") or {}
+        meta = {"model": j.get("model"), "prompt_tokens": u.get("prompt_tokens"),
+                "completion_tokens": u.get("completion_tokens")}   # lo que contó el modelo, no una estimación
+        return j["choices"][0]["message"]["content"], fb, meta
     except (httpx.HTTPError, KeyError, IndexError, ValueError):
-        return None, 0
+        return None, 0, None
 
 
 def degraded(tape, ctx):
@@ -165,10 +169,10 @@ async def cascade(req: dict):
         target = "fog" if fog["libre"] else ("cloud" if cloud["libre"] else "deg")
     adm["decision"] = target
 
-    answer, upstream = None, "deg"
+    answer, upstream, usage = None, "deg", None
     if target == "fog":
         path.append("Q4")
-        answer, fb = await generate("fog", body, ctx)
+        answer, fb, usage = await generate("fog", body, ctx)
         upstream = "fog"
         if answer is not None and fb > 0:      # el LiteLLM del Fog desbordo al Cloud
             path.append("Q5")
@@ -177,12 +181,12 @@ async def cascade(req: dict):
             target = "cloud"
     if target == "cloud" and answer is None:
         path.append("Q5")
-        answer, _ = await generate("cloud", body, ctx)
+        answer, _, usage = await generate("cloud", body, ctx)
         upstream = "cloud"
     if answer is None:
         path.append("Qdeg")
-        answer, upstream = degraded(tape, ctx), "deg"
+        answer, upstream, usage = degraded(tape, ctx), "deg", None
     t_end = time.perf_counter()
     timing = {"probe_ms": round((t_probe - t0) * 1000, 2), "gen_ms": round((t_end - t_probe) * 1000, 2)}
-    return JSONResponse({"answer": answer, "upstream": upstream, "path": path, "admission": adm, "timing": timing,
+    return JSONResponse({"answer": answer, "upstream": upstream, "path": path, "admission": adm, "timing": timing, "usage": usage,
                          "latency_ms": round((t_end - t0) * 1000, 2)})

@@ -47,7 +47,8 @@ async def c(r: Request):
     v = float(re.search(r"vibration: ([\d.]+)", text).group(1)) if "vibration:" in text else 0.0
     if S["mode"] == "bad": v += 0.7
     msg = f"SEVERITY: NOMINAL\nREASON: {NAME} saw vibration {v:.2f} mm/s." if "vibration:" in text else f"{NAME} answer"
-    return JSONResponse({"choices": [{"message": {"role": "assistant", "content": msg}}]}, headers=hdr)
+    return JSONResponse({"model": "mock-model", "usage": {"prompt_tokens": 120, "completion_tokens": 17, "total_tokens": 137},
+                         "choices": [{"message": {"role": "assistant", "content": msg}}]}, headers=hdr)
 '''
 open(f"{tmp}/mock.py", "w").write(MOCK)
 
@@ -175,6 +176,8 @@ try:
           lines[0]["rag_impl"]["embedder"] == "hash" and lines[0]["router_impl"] == "reglas-sustituto")
     q1 = [x for x in lines[1]["trace"] if x["state"] == "Q1"][0]
     check("K5 el Gateway devuelve tiempos y el Edge los registra", q1.get("timing") and q1["timing"]["gen_ms"] >= 0 and "probe_ms" in q1["timing"], str(q1.get("timing")))
+    check("K7 el log del Edge guarda el usage real del modelo en Q1",
+          (q1.get("usage") or {}).get("prompt_tokens") == 120 and q1["usage"].get("completion_tokens") == 17, str(q1.get("usage")))
     raw = httpx.post(E, json=body(NOMINAL), timeout=10).json()
     check("K6 la respuesta del Edge no lleva un campo usage inventado", "usage" not in raw)
     print("\nRESULTADO:", "TODO OK" if ok else "HAY FALLOS")

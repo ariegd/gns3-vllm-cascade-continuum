@@ -111,6 +111,18 @@ except Exception as e:
     print('  el Gateway no responde desde el Edge:', type(e).__name__)" 2>&1 | tail -3
 }
 
+# N peticiones WARNING a la vez desde el IoT-Client: con max_parallel_requests=2 en el LiteLLM del Fog,
+# las que sobren deben desbordar al Cloud. Muestra la ruta de cada una y el upstream que registro el Edge.
+burst() {
+  local n=${1:-6} P BODY
+  P=$(printf 'Industrial plant monitoring. Latest sensor readings (x):\\n- CNC-04 vibration: %s mm/s\\n- FURN-02 temperature: %s celsius\\n- HYD-07 pressure: 8.00 bar\\n- PAINT-01 humidity: 40.0 percent\\nReply in exactly two lines, with no markdown:\\nSEVERITY: <NOMINAL, WARNING, CRITICAL or COMPOUND_CRITICAL_FAULT>\\nREASON: <one sentence of at most 20 words quoting the key readings>' 3.0 60.0)
+  BODY="{\"model\":\"Qwen/Qwen2.5-Coder-7B-Instruct\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"$P\"}]}],\"max_tokens\":48}"
+  echo "--- $n peticiones WARNING simultaneas (rutas que ve el cliente)"
+  docker exec "$IOT" sh -c "for i in \$(seq 1 $n); do curl -s -m 180 -D - -o /dev/null http://167.155.17.2:8000/v1/chat/completions -H 'content-type: application/json' -d '$BODY' | grep -i '^x-slocade-route' & done; wait" | sort | uniq -c
+  echo "--- upstream registrado por el Edge en esas $n peticiones (fog, cloud, fog>cloud, deg)"
+  docker exec "$EDGE" tail -n "$n" "$EDGE_LOG" | grep -o '"upstream": "[a-z>]*"' | sort | uniq -c
+}
+
 smoke() {
   for v in "1.0 60.0" "3.0 60.0" "5.0 60.0"; do
     set -- $v
@@ -128,6 +140,7 @@ case "${1:-}" in
           start_cloud && start_fog && start_litellm_fog && start_gateway && start_edge && { echo; status; } ;;
   restart) restart_py && { echo; status; } ;;
   status) status ;;
+  burst)  burst "${2:-6}" ;;
   smoke)  smoke ;;
-  *)      echo "uso: $0 up|restart|status|smoke"; exit 2 ;;
+  *)      echo "uso: $0 up|restart|status|smoke|burst [N]"; exit 2 ;;
 esac

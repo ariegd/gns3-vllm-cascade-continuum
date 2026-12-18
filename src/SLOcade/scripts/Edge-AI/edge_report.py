@@ -60,6 +60,19 @@ def main():
             print(f"{route:<22}{len(rows):>5}{pct(col[0],50):>12.1f}{pct(col[1],50):>11.1f}{pct(col[2],50):>12.1f}{pct(col[3],50):>9.1f}")
         elif route != "edge":
             print(f"{route:<22}{len(rs):>5}   (sin desglose: log de una version anterior)")
+    # tokens reales que contaron los modelos (Fog/Cloud); las respuestas del Edge y Qdeg no gastan tokens de LLM
+    print("\n== Tokens contados por el modelo (solo respuestas generadas por Fog/Cloud)")
+    print(f"{'ruta':<22}{'n':>5}{'prompt mdn':>12}{'prompt p95':>12}{'salida mdn':>12}{'salida p95':>12}{'salida total':>14}")
+    seen = False
+    for route, rs in sorted(by.items(), key=lambda kv: -len(kv[1])):
+        us = [t["usage"] for r in rs for t in r.get("trace", []) if t.get("state") == "Q1" and t.get("usage")
+              and t["usage"].get("prompt_tokens") is not None]
+        if us:
+            seen = True
+            pt = [u["prompt_tokens"] for u in us]; ct = [u["completion_tokens"] or 0 for u in us]
+            print(f"{route:<22}{len(us):>5}{pct(pt,50):>12.0f}{pct(pt,95):>12.0f}{pct(ct,50):>12.0f}{pct(ct,95):>12.0f}{sum(ct):>14}")
+    if not seen:
+        print("(el log no trae usage: version anterior del Gateway o ninguna peticion llego a un modelo)")
     edge = len(by.get("edge", []))
     print(f"\nOffload ratio (peticiones que salen del Edge): {n-edge}/{n} = {100*(n-edge)/n:.1f}%")
     print(f"Respondidas en el Edge sin LLM: {edge}/{n} = {100*edge/n:.1f}%")

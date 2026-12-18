@@ -46,13 +46,17 @@ Entorno donde se validó (17-12-2026): anfitrión Debian 13 (kernel 6.12.111), A
 | Tecnología | Para qué se usa aquí | Notas |
 |---|---|---|
 | [GNS3](https://www.gns3.com/) con nodos Docker | Topología, consolas telnet y filtros de paquetes por enlace (retardo, jitter, pérdida) | Los nodos se crean con privilegios totales; los filtros no limitan ancho de banda (para eso, `tc`) |
-| [Docker](https://www.docker.com/) | Imágenes `rocm/vllm-net` (base `rocm/vllm`) y `frr:latest` | `v1.3-tools` es la imagen vigente (§6) |
+| [Docker](https://www.docker.com/) | Imágenes `rocm/vllm-net` (base `rocm/vllm`) y `frr` | `v1.3-tools` es la base (§6). Derivadas con Dockerfile: `v1.3-iot` (IoT-Client), `v1.3-litellm` (Fog-vLLM) y `frr:slocade` (Gateway-Adm) |
 | [ROCm](https://rocm.docs.amd.com/) sobre AMD Ryzen AI Max+ 395 | Acceso a la iGPU (`gfx1151`) desde los contenedores | Verificado: `rocminfo` ve `gfx1151` y `torch.cuda.is_available()` da True |
 | [vLLM](https://docs.vllm.ai/) 0.29.1.dev0 | Servidor HTTP compatible con la API de OpenAI para los *decoders* de Fog y Cloud | Versión observada dentro de la imagen, con Python 3.14 |
 | [Hugging Face Hub](https://huggingface.co/) (caché offline) | Modelos en el anfitrión, compartidos en solo lectura | `HF_HUB_OFFLINE=1`; `snapshot_download` para descargar |
 | `mount --bind` y `/etc/fstab` | Compartir la caché del anfitrión con cada nodo sin copiarla | Requiere un `.gns3_perms` vacío en los orígenes `ro` (§3) |
-| [FRRouting](https://frrouting.org/) (`frr:latest`) | Gateway-Adm y FRR-1 | Que `frr:latest` pueda ejecutar el control de admisión no está verificado |
+| [FRRouting](https://frrouting.org/) (`frr:latest`) | FRR-1 (router) y base de la imagen del Gateway-Adm (`frr:slocade`) | El Gateway usa la imagen de FRR solo como base: el control de admisión es una aplicación FastAPI con Python |
 | Python (`venv`) | Descarga de modelos en el anfitrión con `huggingface_hub` | El `pip` global de Debian suele estar bloqueado |
+| [LiteLLM](https://docs.litellm.ai/) 1.108.32 | Proxy delante del vLLM del Fog; desborda al Cloud con carga o error | Fijada por Python 3.14; ver [Fog-vLLM](scripts/Fog-vLLM/README.md) |
+| [GuideLLM](https://github.com/vllm-project/guidellm) 0.9.0 | Generador de carga en el IoT-Client | Ver [IoT-Client](scripts/IoT-Client/README.md) |
+| [FastAPI](https://fastapi.tiangolo.com/) y `uvicorn` | Facade del Edge-AI y Gateway-Adm | Ver [Edge-AI](scripts/Edge-AI/README.md) y [Gateway-Adm](scripts/Gateway-Adm/README.md) |
+| [FAISS](https://github.com/facebookresearch/faiss) | Índice de Q2 (RAG) en el Edge | Hoy con embedding por hash; MiniLM real sin probar |
 
 Modelos:
 
@@ -66,18 +70,30 @@ Modelos:
 
 ## Guías por nodo
 
-Este README cubre lo común a todos los nodos: caché compartida, imagen, volúmenes y vLLM. La puesta en marcha específica de cada nodo va en su propia guía, dentro de `scripts/<nombre del nodo en GNS3>/`. Cada guía nueva se añade a esta tabla con su enlace.
+Este README cubre lo común a todos los nodos: caché compartida, imagen, volúmenes y vLLM. La puesta en marcha específica de cada nodo, con su máquina de estados, sus herramientas y sus scripts, va en su propia guía, dentro de `scripts/<nombre del nodo en GNS3>/`.
 
-| Nodo | Guía | Estado |
-|---|---|---|
-| IoT-Client | [scripts/IoT-Client/README.md](scripts/IoT-Client/README.md) | Escrita |
-| Cloud-vLLM | `scripts/Cloud-vLLM/` | Pendiente |
-| Fog-vLLM | `scripts/Fog-vLLM/` | Pendiente |
-| Edge-AI | `scripts/Edge-AI/` | Pendiente (el nodo aún no tiene aplicación) |
-| Gateway-Adm | `scripts/Gateway-Adm/` | Pendiente (imagen sin decidir) |
-| FRR-1 | `scripts/FRR-1/` | Pendiente |
+| Nodo | Guía | Qué explica | Estado |
+|---|---|---|---|
+| IoT-Client | [scripts/IoT-Client/README.md](scripts/IoT-Client/README.md) | GuideLLM, datasets y prompts, puntuación de resultados | Escrita |
+| Edge-AI | [scripts/Edge-AI/README.md](scripts/Edge-AI/README.md) | Facade con la máquina de estados Q0 a Qacc, RAG, router y auditoría; cómo medir | Escrita |
+| Gateway-Adm | [scripts/Gateway-Adm/README.md](scripts/Gateway-Adm/README.md) | Admisión Q1, generación Q4/Q5 y Qdeg; umbrales y API | Escrita |
+| Fog-vLLM | [scripts/Fog-vLLM/README.md](scripts/Fog-vLLM/README.md) | vLLM con Phi-3.5 y LiteLLM con desborde al Cloud | Escrita |
+| Cloud-vLLM | [scripts/Cloud-vLLM/README.md](scripts/Cloud-vLLM/README.md) | vLLM con Qwen2.5-Coder-7B y las métricas que lee el Gateway | Escrita |
+| FRR-1 | `scripts/FRR-1/` | Router entre IoT-Client y Edge-AI | Pendiente |
 
-Solo la carpeta `scripts/IoT-Client/` está confirmada; los nombres de las demás siguen la misma convención y se pueden cambiar.
+**Arrancar y comprobar toda la cascada**, desde el anfitrión, con `scripts/slocade_up.sh`:
+
+| Orden | Qué hace |
+|---|---|
+| `./slocade_up.sh up` | Arranca lo que falte: vLLM de Cloud y de Fog (en ese orden), LiteLLM, Gateway y Edge. No recarga lo que ya responde |
+| `./slocade_up.sh restart` | Recarga Gateway y Edge con el código nuevo |
+| `./slocade_up.sh status` | Estado de los cinco servicios y de la admisión |
+| `./slocade_up.sh smoke` | Tres peticiones de prueba desde el IoT-Client: deben salir `edge`, `fog` y `cloud` |
+| `./slocade_up.sh burst N` | N peticiones simultáneas para ver el desborde Fog → Cloud |
+
+Si GNS3 recrea un contenedor (al reabrir el proyecto, por ejemplo), se pierden los procesos de ese nodo: hay que volver a ejecutar `up`. `scripts/test_cascade.py` prueba la cascada con Fog y Cloud simulados, sin GPU.
+
+Reparto en el repositorio: `scripts/slocade_up.sh` y `scripts/test_cascade.py` son comunes; cada nodo tiene su carpeta con sus ficheros y su guía; los diagramas están en `img/`. El lanzador y el test buscan los `.py` tanto en una carpeta plana como en las subcarpetas de `scripts/`.
 
 ---
 
@@ -89,21 +105,25 @@ Solo la carpeta `scripts/IoT-Client/` está confirmada; los nombres de las demá
 | Caché `hub` en solo lectura y `logs/cloud` en escritura dentro de Cloud | Verificado (`touch`) |
 | El nodo arranca con volúmenes `ro` (requiere `.gns3_perms`, ver §3) | Verificado en Cloud |
 | vLLM en Cloud | Verificado: `/v1/models` responde 200 con el id `Qwen/Qwen2.5-Coder-7B-Instruct` y GuideLLM completó cargas contra el puerto 8002. Reserva de memoria vista desde Fog (13.37 GiB libres) |
-| IoT-Client: GuideLLM lanza carga contra Cloud y se puntúa el resultado | Verificado (guía del nodo); el destino final, el facade de Edge-AI, aún no existe |
-| vLLM en Fog | Pesos de Phi-3.5 descargados (~7.64 GB); el arranque está pendiente de confirmar |
+| IoT-Client: GuideLLM lanza carga contra Cloud y contra el facade del Edge-AI | Verificado (guías del IoT-Client y del Edge-AI) |
+| vLLM en Fog | Verificado: `/v1/models` da 200 con el id `Microsoft/Phi-3.5-mini-instruct` y atiende la cascada |
 | IoT-Client y Edge-AI sin GPU (`torch.cuda.device_count()` = 0) | Pendiente |
-| Conectividad entre nodos (ping, `curl` a los puertos 8001/8002) y filtros de red | Pendiente |
-| Topología en cadena y aislamiento sin atajos (§2) | Pendiente: la cadena está decidida y falta aplicarla en GNS3 y probarla |
+| Conectividad entre nodos y servicios en los puertos 8000, 8001, 8002 y 8003 | Verificado (`./slocade_up.sh status`) |
+| Filtros de red por enlace (retardo, jitter, pérdida) | Pendiente |
+| Cascada de extremo a extremo (Edge → Gateway → Fog o Cloud) con modelos reales | Verificado (`smoke` y cargas de GuideLLM) |
+| Desborde Fog → Cloud con LiteLLM | Verificado con una ráfaga de 6 peticiones; los umbrales son un punto de partida sin calibrar |
+| Q2 y Q3 con modelos reales (MiniLM, ms-marco, DistilBERT) | Pendiente: hoy corren sustitutos ligeros |
+| Topología en cadena y aislamiento sin atajos (§2) | Aplicada. Verificado: con `ip_forward = 0` en el Edge, IoT-Client no llega a Fog ni a Cloud. El Edge sí podría llegar por el Gateway, que reenvía IP para el desborde (no probado) |
 
 ## 2. Arquitectura
 
 | Nodo | Imagen | Función | GPU / puerto |
 |---|---|---|---|
 | Cloud-vLLM | `rocm/vllm-net:v1.3-tools` | Decoder profundo, `Qwen/Qwen2.5-Coder-7B-Instruct` | `--gpu-memory-utilization 0.57`, puerto 8002 |
-| Fog-vLLM | `rocm/vllm-net:v1.3-tools` | Decoder ligero, `Microsoft/Phi-3.5-mini-instruct` | `0.35`, puerto 8001 |
-| Edge-AI | `rocm/vllm-net:v1.3-tools` | Encoders en CPU | sin GPU |
-| IoT-Client | `rocm/vllm-net:v1.3-tools` | Cliente / generador de carga (GuideLLM) | sin GPU |
-| Gateway-Adm | `frr:latest` (provisional) | Q1: admisión entre Edge y los decoders; en la cadena ya no reenvía tráfico IP | no aplica |
+| Fog-vLLM | `rocm/vllm-net:v1.3-litellm` | Decoder ligero, `Microsoft/Phi-3.5-mini-instruct`, con LiteLLM delante (puerto 8002) | `0.35`, puerto 8001 |
+| Edge-AI | `rocm/vllm-net:v1.3-tools` | Facade de la cascada: Q0, Q2 (RAG), Q3 (router), Q6 (auditoría) y Qacc | sin GPU, puerto 8000 |
+| IoT-Client | `rocm/vllm-net:v1.3-iot` | Cliente / generador de carga (GuideLLM) | sin GPU |
+| Gateway-Adm | `frr:slocade` | Q1: admisión; Q4, Q5 y Qdeg como proxy HTTP entre el Edge y los decoders. Reenvía IP solo para el desborde Fog → Cloud | no aplica, puerto 8003 |
 | FRR-1 | `frr:latest` | Único router: une IoT-Client y Edge-AI | no aplica |
 
 Enlaces de la topología en cadena (IoT-Client ⇄ FRR-1 ⇄ Edge-AI ⇄ Gateway-Adm ⇄ Fog-vLLM y Cloud-vLLM; cada enlace es una subred):
@@ -112,17 +132,17 @@ Enlaces de la topología en cadena (IoT-Client ⇄ FRR-1 ⇄ Edge-AI ⇄ Gateway
 |---|---|---|
 | IoT-Client ⇄ FRR-1 | `167.155.7.0/24` | IoT `eth0` · FRR-1 `eth0` |
 | FRR-1 ⇄ Edge-AI | `167.155.17.0/24` | FRR-1 `eth1` · Edge `eth0` |
-| Edge-AI ⇄ Gateway-Adm | `167.155.47.0/24` | Edge `eth1` · Gateway `eth0` (subred que antes unía FRR-1 y Gateway-Adm; asignación propuesta) |
+| Edge-AI ⇄ Gateway-Adm | `167.155.47.0/24` | Edge `eth1` (`.2`) · Gateway `eth0` (`.1`); subred que antes unía FRR-1 y Gateway-Adm |
 | Gateway-Adm ⇄ Fog-vLLM | `167.155.27.0/24` | Gateway `eth1` · Fog `eth0` |
 | Gateway-Adm ⇄ Cloud-vLLM | `167.155.37.0/24` | Gateway `eth2` · Cloud `eth0` (Cloud = `167.155.37.2`) |
 
 Ese rango `167.155.0.0/16` **no es privado**: se recomienda usar `10.10.x.x` en proyectos nuevos.
 
-Antes la topología era una estrella, con FRR-1 en el centro y IoT-Client, Edge-AI y Gateway-Adm colgando de él. Se cambió a cadena para que el camino físico coincida con el lógico. Reglas de la cadena (diseño, **pendiente de aplicar en GNS3 y de verificar**):
+Antes la topología era una estrella, con FRR-1 en el centro y IoT-Client, Edge-AI y Gateway-Adm colgando de él. Se cambió a cadena para que el camino físico coincida con el lógico. Reglas de la cadena (aplicadas en GNS3; lo verificado se indica en cada punto):
 
 - **Adaptadores:** Edge-AI 2 (`eth0` hacia FRR-1, `eth1` hacia Gateway-Adm) y Gateway-Adm 3. FRR-1 usa `eth0` y `eth1`; su `eth2` queda sin conectar.
-- **Camino lógico = camino físico:** IoT-Client → Edge-AI → Gateway-Adm → Fog-vLLM o Cloud-vLLM. Para que no haya atajos, ningún nodo salvo FRR-1 debe reenviar tráfico IP (`sysctl net.ipv4.ip_forward` = 0 en Edge-AI y Gateway-Adm). Si el Gateway reenviara, Edge-AI podría llegar a Fog y a Cloud saltándose la admisión (Q1) añadiendo una ruta.
-- **Aplicación:** Edge-AI llama al Gateway-Adm, y este a Fog y Cloud, como proxies HTTP y no por enrutado IP. Falta decidir la imagen del Gateway-Adm: no está verificado que `frr:latest` incluya Python.
+- **Camino lógico = camino físico:** IoT-Client → Edge-AI → Gateway-Adm → Fog-vLLM o Cloud-vLLM. Para que IoT-Client no llegue a Fog ni a Cloud, el Edge-AI no reenvía tráfico IP (`net.ipv4.ip_forward` = 0, hoy solo en caliente: el fichero `interfaces` lo vuelve a poner en 1 al recrear el nodo). **El Gateway-Adm sí reenvía (`ip_forward` = 1)**, porque el desborde del Fog al Cloud (LiteLLM llamando a `167.155.37.2`) atraviesa el Gateway. Consecuencia: el Edge-AI, a nivel de red, podría llegar a Fog y a Cloud saltándose Q1; que no lo haga lo garantiza la aplicación, no la red.
+- **Aplicación:** Edge-AI llama al Gateway-Adm, y este a Fog y Cloud, como proxies HTTP y no por enrutado IP. El Gateway usa la imagen `frr:slocade` (`frr:latest` más un venv con Python y FastAPI).
 - **Perfiles de red por enlace:** `tc netem` actúa sobre la salida de cada interfaz, así que un enlace simétrico necesita la regla en sus dos extremos.
 - **Respuesta local:** una respuesta resuelta en Q3 no pasa por el Gateway, pero sí por Q6 antes de `Qacc`.
 
@@ -130,8 +150,8 @@ Comprobación de la cadena (`ping` solo prueba alcance L3):
 
 | Desde | Debe responder | No debe responder |
 |---|---|---|
-| IoT-Client | Edge-AI (`167.155.17.x`) | Gateway-Adm, Fog, Cloud |
-| Edge-AI | Gateway-Adm (`167.155.47.x`) | Fog, Cloud |
+| IoT-Client | Edge-AI (`167.155.17.x`) | Gateway-Adm, Fog, Cloud (verificado con `curl` a Fog y Cloud y con `traceroute`) |
+| Edge-AI | Gateway-Adm (`167.155.47.x`) | Fog, Cloud (hoy podría alcanzarlos por el Gateway, que reenvía IP; no probado) |
 | Gateway-Adm | Fog, Cloud | IoT-Client |
 
 Memoria de la GPU: `torch.cuda.mem_get_info()` devuelve ~31.2 GiB totales (33,525,067,776 B). vLLM calcula `--gpu-memory-utilization` sobre esa cifra: Cloud 0.57 ≈ 17.8 GiB, Fog 0.35 ≈ 10.9 GiB. Si no te basta, no se puede dar por hecho que vLLM use el resto de la GTT (no verificado).
@@ -240,6 +260,7 @@ Se recomiendan **dos templates** (Edit → Docker containers):
 | `vllm-gpu` (Cloud, Fog) | `rocm/vllm-net:v1.3-tools` | `HF_HUB_CACHE=/home/dsa/.cache/huggingface/hub`<br>`HF_HUB_OFFLINE=1`<br>`HF_HOME=/tmp/hf` |
 | `vllm-nogpu` (IoT, Edge) | `rocm/vllm-net:v1.3-tools` | las tres anteriores más<br>`HIP_VISIBLE_DEVICES=`<br>`ROCR_VISIBLE_DEVICES=`<br>`CUDA_VISIBLE_DEVICES=` |
 
+- El nodo Fog-vLLM usa `rocm/vllm-net:v1.3-litellm` y el IoT-Client `v1.3-iot` (derivadas de `v1.3-tools`); el Gateway-Adm, `frr:slocade`. Se cambian en el `.gns3` como se explica en la guía de cada nodo.
 - `HF_HUB_OFFLINE=1` evita que vLLM intente salir a la red; `HF_HOME=/tmp/hf` da una ruta escribible al resto de datos de Hugging Face, ya que la caché de modelos es de solo lectura.
 - El template se copia al crear el nodo: editarlo después no cambia los nodos ya creados (según entiendo; no verificado).
 - **Adaptadores de red** por nodo: Edge-AI 2, Gateway-Adm 3 y el resto 1. Se cambian con el nodo parado (Configure → Network).

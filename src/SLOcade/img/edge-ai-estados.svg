@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 628" width="1040" height="628" font-family="Helvetica, Arial, sans-serif">
+  <title>Máquina de estados del Edge-AI: Q0, Q2, Q3, Q1 en el Gateway-Adm, Q4, Q5, Qdeg, Q6 y Qacc</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#374151"/>
+    </marker>
+    <marker id="arrowd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#ea580c"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="1038" height="626" rx="12" fill="#ffffff" stroke="#d1d5db"/>
+  <text x="520" y="32" text-anchor="middle" font-size="20" font-weight="bold" fill="#111827">Edge-AI · máquina de estados de la cascada</text>
+  <text x="520" y="54" text-anchor="middle" font-size="12" fill="#6b7280">Q0 → Q2 → Q3 → (Qacc | Q1 → Q4 / Q5 / Qdeg → Q6 → Qacc). El Edge solo habla con el Gateway-Adm.</text>
+  <rect x="14" y="70" width="1012" height="120" rx="12" fill="#fafafa" stroke="#d1d5db"/>
+  <text x="30" y="92" font-size="13" font-weight="bold" fill="#374151">Edge-AI · 167.155.17.2 (eth0) y 167.155.47.2 (eth1) · puerto 8000</text>
+  <rect x="28" y="105" width="110" height="65" rx="10" fill="#f3f4f6" stroke="#6b7280" stroke-width="1.5"/>
+  <text x="83.0" y="118" text-anchor="middle" font-size="14" font-weight="bold" fill="#111827">IoT-Client</text>
+  <text x="83.0" y="136" text-anchor="middle" font-size="11.5" fill="#111827">GuideLLM</text>
+  <text x="83.0" y="150" text-anchor="middle" font-size="11.5" fill="#111827">167.155.7.2</text>
+  <rect x="168" y="105" width="150" height="65" rx="10" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="243.0" y="118" text-anchor="middle" font-size="14" font-weight="bold" fill="#1e3a8a">Q0 · Ingesta</text>
+  <text x="243.0" y="136" text-anchor="middle" font-size="11.5" fill="#1e3a8a">lecturas y etiqueta</text>
+  <text x="243.0" y="150" text-anchor="middle" font-size="11.5" fill="#1e3a8a">(reglas SEC)</text>
+  <rect x="348" y="105" width="150" height="65" rx="10" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="423.0" y="118" text-anchor="middle" font-size="14" font-weight="bold" fill="#1e3a8a">Q2 · RAG</text>
+  <text x="423.0" y="136" text-anchor="middle" font-size="11.5" fill="#1e3a8a">FAISS + MiniLM</text>
+  <text x="423.0" y="150" text-anchor="middle" font-size="11.5" fill="#1e3a8a">rerank, k=2</text>
+  <rect x="528" y="105" width="150" height="65" rx="10" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="603.0" y="118" text-anchor="middle" font-size="14" font-weight="bold" fill="#1e3a8a">Q3 · Router</text>
+  <text x="603.0" y="136" text-anchor="middle" font-size="11.5" fill="#1e3a8a">clasifica la complejidad</text>
+  <text x="603.0" y="150" text-anchor="middle" font-size="11.5" fill="#1e3a8a">simple · medium · high</text>
+  <rect x="858" y="105" width="150" height="65" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+  <text x="933.0" y="118" text-anchor="middle" font-size="14" font-weight="bold" fill="#14532d">Qacc</text>
+  <text x="933.0" y="136" text-anchor="middle" font-size="11.5" fill="#14532d">emite la respuesta</text>
+  <text x="933.0" y="150" text-anchor="middle" font-size="11.5" fill="#14532d">y registra la traza</text>
+  <polyline points="138,137 168,137" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <polyline points="318,137 348,137" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <polyline points="498,137 528,137" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <polyline points="678,137 858,137" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="670" y="119" width="195" height="15" fill="#ffffff" fill-opacity="0.85"/>
+  <text x="768" y="130" text-anchor="middle" font-size="11" fill="#374151">simple: responde el Edge (sin LLM)</text>
+  <rect x="14" y="205" width="886" height="232" rx="12" fill="#fafafa" stroke="#d1d5db" stroke-dasharray="6 4"/>
+  <text x="30" y="227" font-size="13" font-weight="bold" fill="#374151">Gateway-Adm · 167.155.47.1 · puerto 8003 (Q1, Q4, Q5, Qdeg)</text>
+  <rect x="493" y="238" width="220" height="60" rx="10" fill="#ffedd5" stroke="#ea580c" stroke-width="1.5"/>
+  <text x="603.0" y="256" text-anchor="middle" font-size="14" font-weight="bold" fill="#7c2d12">Q1 · Admisión</text>
+  <text x="603.0" y="274" text-anchor="middle" font-size="11.5" fill="#7c2d12">lee /metrics de Fog y Cloud</text>
+  <polyline points="603,170 603,238" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="620" y="211" width="80" height="15" fill="#ffffff" fill-opacity="0.85"/>
+  <text x="660" y="222" text-anchor="middle" font-size="11" fill="#374151">medium / high</text>
+  <rect x="300" y="355" width="170" height="66" rx="10" fill="#ffedd5" stroke="#ea580c" stroke-width="1.5"/>
+  <text x="385.0" y="368" text-anchor="middle" font-size="14" font-weight="bold" fill="#7c2d12">Q4 · Fog-vLLM</text>
+  <text x="385.0" y="386" text-anchor="middle" font-size="11.5" fill="#7c2d12">Phi-3.5-mini, ≤96 tokens</text>
+  <text x="385.0" y="401" text-anchor="middle" font-size="11.5" fill="#7c2d12">vía LiteLLM (:8002)</text>
+  <rect x="518" y="355" width="170" height="66" rx="10" fill="#ffedd5" stroke="#ea580c" stroke-width="1.5"/>
+  <text x="603.0" y="368" text-anchor="middle" font-size="14" font-weight="bold" fill="#7c2d12">Q5 · Cloud-vLLM</text>
+  <text x="603.0" y="386" text-anchor="middle" font-size="11.5" fill="#7c2d12">Qwen2.5-Coder-7B</text>
+  <text x="603.0" y="401" text-anchor="middle" font-size="11.5" fill="#7c2d12">vLLM (:8002)</text>
+  <rect x="736" y="355" width="150" height="66" rx="10" fill="#ffedd5" stroke="#ea580c" stroke-width="1.5"/>
+  <text x="811.0" y="368" text-anchor="middle" font-size="14" font-weight="bold" fill="#7c2d12">Qdeg</text>
+  <text x="811.0" y="386" text-anchor="middle" font-size="11.5" fill="#7c2d12">respuesta extractiva</text>
+  <text x="811.0" y="401" text-anchor="middle" font-size="11.5" fill="#7c2d12">lecturas + umbrales</text>
+  <polyline points="533,298 533,322 385,322 385,355" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="386" y="305" width="107" height="15" fill="#ffffff" fill-opacity="0.85"/>
+  <text x="440" y="316" text-anchor="middle" font-size="11" fill="#374151">medium y Fog libre</text>
+  <polyline points="603,298 603,355" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="622" y="334" width="107" height="15" fill="#ffffff" fill-opacity="0.85"/>
+  <text x="676" y="345" text-anchor="middle" font-size="11" fill="#374151">high y Cloud libre</text>
+  <polyline points="673,298 673,322 811,322 811,355" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="692" y="305" width="107" height="15" fill="#ffffff" fill-opacity="0.85"/>
+  <text x="745" y="316" text-anchor="middle" font-size="11" fill="#374151">ningún nivel libre</text>
+  <polyline points="470,388 518,388" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="468" y="367" width="52" height="15" fill="#ffffff" fill-opacity="0.85"/>
+  <text x="494" y="378" text-anchor="middle" font-size="11" fill="#374151">desborde</text>
+  <polyline points="688,388 736,388" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="694" y="367" width="36" height="15" fill="#ffffff" fill-opacity="0.85"/>
+  <text x="712" y="378" text-anchor="middle" font-size="11" fill="#374151">falla</text>
+  <rect x="14" y="452" width="886" height="150" rx="12" fill="#fafafa" stroke="#d1d5db"/>
+  <text x="30" y="474" font-size="13" font-weight="bold" fill="#374151">Edge-AI</text>
+  <rect x="300" y="486" width="586" height="66" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+  <text x="593.0" y="499" text-anchor="middle" font-size="14" font-weight="bold" fill="#14532d">Q6 · Auditoría numérica</text>
+  <text x="593.0" y="517" text-anchor="middle" font-size="11.5" fill="#14532d">toda cifra decimal debe ser una lectura de Q0 o un umbral de las reglas</text>
+  <text x="593.0" y="532" text-anchor="middle" font-size="11.5" fill="#14532d">reescribe la etiqueta SEVERITY con la de Q0</text>
+  <text x="457" y="574" text-anchor="middle" font-size="11" fill="#374151">Si Q6 falla otra vez, o el Gateway no responde: respuesta extractiva local (ruta edge-seguro).</text>
+  <polyline points="385,421 385,486" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <polyline points="583,421 583,486" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <polyline points="811,421 811,486" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <text x="520" y="606" text-anchor="middle" font-size="10.5" fill="#374151">Q2 y Q3 usan hoy sustitutos ligeros (embedding por hash, reranker por solapamiento y router por reglas); los modelos reales están sin probar.</text>
+  <polyline points="623,486 623,421" fill="none" stroke="#ea580c" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#arrowd)"/>
+  <rect x="659" y="441" width="118" height="15" fill="#ffffff" fill-opacity="0.85"/>
+  <text x="718" y="452" text-anchor="middle" font-size="11" fill="#374151">falla y venía de Q4:</text>
+  <rect x="678" y="454" width="80" height="15" fill="#ffffff" fill-opacity="0.85"/>
+  <text x="718" y="465" text-anchor="middle" font-size="11" fill="#374151">reescala a Q5</text>
+  <rect x="676" y="467" width="85" height="15" fill="#ffffff" fill-opacity="0.85"/>
+  <text x="718" y="478" text-anchor="middle" font-size="11" fill="#374151">(force: cloud)</text>
+  <polyline points="886,519 933,519 933,170" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="946" y="319" width="58" height="15" fill="#ffffff" fill-opacity="0.85"/>
+  <text x="975" y="330" text-anchor="middle" font-size="11" fill="#374151">respuesta</text>
+  <rect x="949" y="332" width="52" height="15" fill="#ffffff" fill-opacity="0.85"/>
+  <text x="975" y="343" text-anchor="middle" font-size="11" fill="#374151">auditada</text>
+</svg>

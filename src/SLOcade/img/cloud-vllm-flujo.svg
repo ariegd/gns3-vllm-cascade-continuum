@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 440" width="980" height="440" font-family="Helvetica, Arial, sans-serif">
+  <title>Ciclo de vida de Cloud-vLLM y llamadas que recibe del Gateway y del LiteLLM del Fog</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#374151"/>
+    </marker>
+    <marker id="arrowd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#ea580c"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="978" height="438" rx="12" fill="#ffffff" stroke="#d1d5db"/>
+  <text x="490" y="32" text-anchor="middle" font-size="20" font-weight="bold" fill="#111827">Cloud-vLLM · del contenedor al servicio</text>
+  <text x="490" y="54" text-anchor="middle" font-size="12" fill="#6b7280">Ciclo de vida del nodo (arriba) y quién le llama durante la cascada (abajo).</text>
+  <rect x="30" y="92" width="165" height="76" rx="10" fill="#f3f4f6" stroke="#6b7280" stroke-width="1.5"/>
+  <text x="112.5" y="110" text-anchor="middle" font-size="14" font-weight="bold" fill="#111827">Nodo parado</text>
+  <text x="112.5" y="128" text-anchor="middle" font-size="11.5" fill="#111827">o recién creado</text>
+  <text x="112.5" y="143" text-anchor="middle" font-size="11.5" fill="#111827">GNS3 crea el contenedor</text>
+  <rect x="215" y="92" width="165" height="76" rx="10" fill="#f3f4f6" stroke="#6b7280" stroke-width="1.5"/>
+  <text x="297.5" y="110" text-anchor="middle" font-size="14" font-weight="bold" fill="#111827">Contenedor Up</text>
+  <text x="297.5" y="128" text-anchor="middle" font-size="11.5" fill="#111827">volúmenes y GPU</text>
+  <text x="297.5" y="143" text-anchor="middle" font-size="11.5" fill="#111827">visibles (rocminfo)</text>
+  <rect x="400" y="92" width="165" height="76" rx="10" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="482.5" y="110" text-anchor="middle" font-size="14" font-weight="bold" fill="#1e3a8a">vLLM cargando</text>
+  <text x="482.5" y="128" text-anchor="middle" font-size="11.5" fill="#1e3a8a">lanza slocade_up.sh up</text>
+  <text x="482.5" y="143" text-anchor="middle" font-size="11.5" fill="#1e3a8a">~50 s en el laboratorio</text>
+  <rect x="585" y="92" width="165" height="76" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+  <text x="667.5" y="110" text-anchor="middle" font-size="14" font-weight="bold" fill="#14532d">Listo</text>
+  <text x="667.5" y="128" text-anchor="middle" font-size="11.5" fill="#14532d">/v1/models → 200</text>
+  <text x="667.5" y="143" text-anchor="middle" font-size="11.5" fill="#14532d">con el id del modelo</text>
+  <rect x="770" y="92" width="180" height="76" rx="10" fill="#ffedd5" stroke="#ea580c" stroke-width="1.5"/>
+  <text x="860.0" y="110" text-anchor="middle" font-size="14" font-weight="bold" fill="#7c2d12">Cargado</text>
+  <text x="860.0" y="128" text-anchor="middle" font-size="11.5" fill="#7c2d12">cola &gt; 2, KV ≥ 0,90 o</text>
+  <text x="860.0" y="143" text-anchor="middle" font-size="11.5" fill="#7c2d12">TTFT medio &gt; 3,0 s: no «libre»</text>
+  <polyline points="195,130 215,130" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <polyline points="380,130 400,130" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <polyline points="565,130 585,130" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <polyline points="750,130 770,130" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <polyline points="860,168 860,200 667,200 667,168" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="735" y="183" width="80" height="15" fill="#ffffff" fill-opacity="0.85"/>
+  <text x="775" y="194" text-anchor="middle" font-size="11" fill="#374151">baja la carga</text>
+  <polyline points="667,92 667,74 112,74 112,92" fill="none" stroke="#ea580c" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#arrowd)"/>
+  <rect x="234" y="59" width="332" height="15" fill="#ffffff" fill-opacity="0.85"/>
+  <text x="400" y="70" text-anchor="middle" font-size="11" fill="#374151">al recrear el nodo se pierde el proceso: hay que repetir up</text>
+  <rect x="24" y="240" width="932" height="176" rx="12" fill="#fafafa" stroke="#d1d5db"/>
+  <text x="40" y="262" font-size="13" font-weight="bold" fill="#374151">Quién llama al vLLM del Cloud (puerto 8002)</text>
+  <rect x="60" y="282" width="260" height="100" rx="10" fill="#ffedd5" stroke="#ea580c" stroke-width="1.5"/>
+  <text x="190.0" y="304" text-anchor="middle" font-size="14" font-weight="bold" fill="#7c2d12">Gateway-Adm</text>
+  <text x="190.0" y="322" text-anchor="middle" font-size="11.5" fill="#7c2d12">167.155.37.1</text>
+  <text x="190.0" y="337" text-anchor="middle" font-size="11.5" fill="#7c2d12">Q5: POST /v1/chat/completions</text>
+  <text x="190.0" y="352" text-anchor="middle" font-size="11.5" fill="#7c2d12">Q1: GET /metrics</text>
+  <rect x="380" y="282" width="260" height="100" rx="10" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+  <text x="510.0" y="312" text-anchor="middle" font-size="14" font-weight="bold" fill="#4c1d95">LiteLLM del Fog</text>
+  <text x="510.0" y="330" text-anchor="middle" font-size="11.5" fill="#4c1d95">desborde de Q4 (fog&gt;cloud)</text>
+  <text x="510.0" y="345" text-anchor="middle" font-size="11.5" fill="#4c1d95">llega vía el Gateway</text>
+  <rect x="700" y="282" width="230" height="100" rx="10" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="815.0" y="304" text-anchor="middle" font-size="14" font-weight="bold" fill="#1e3a8a">vLLM :8002</text>
+  <text x="815.0" y="322" text-anchor="middle" font-size="11.5" fill="#1e3a8a">Qwen2.5-Coder-7B-Instruct</text>
+  <text x="815.0" y="337" text-anchor="middle" font-size="11.5" fill="#1e3a8a">bfloat16 · 4096 tokens</text>
+  <text x="815.0" y="352" text-anchor="middle" font-size="11.5" fill="#1e3a8a">4 secuencias a la vez</text>
+  <polyline points="190,382 190,402 815,402 815,382" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="452" y="385" width="96" height="15" fill="#ffffff" fill-opacity="0.85"/>
+  <text x="500" y="396" text-anchor="middle" font-size="11" fill="#374151">directo: Q5 y Q1</text>
+  <polyline points="640,332 700,332" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+</svg>
