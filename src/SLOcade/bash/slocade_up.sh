@@ -66,7 +66,12 @@ restart_py() {  # recarga Gateway y Edge con el codigo nuevo (los vLLM y el Lite
   echo "parando Gateway y Edge"
   stop_proc "$GW" 'gateway_adm[:]app'
   stop_proc "$EDGE" 'edge_facade[:]app'
-  sleep 2
+  local i
+  for i in $(seq 1 20); do   # esperar a que ambos dejen de responder; si no, start_* dira "ya activo" y no recargara nada
+    [ "$(pyhttp "$GW" /opt/slocade/bin/python http://127.0.0.1:8003/healthz)" != 200 ] && \
+    [ "$(pyhttp "$EDGE" python3 http://127.0.0.1:8000/healthz)" != 200 ] && break
+    sleep 1
+  done
   start_gateway && start_edge
 }
 
