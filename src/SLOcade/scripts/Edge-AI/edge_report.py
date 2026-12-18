@@ -44,20 +44,29 @@ def main():
     for route, rs in sorted(by.items(), key=lambda kv: -len(kv[1])):
         lat = [r["latency_ms"] for r in rs]
         print(f"{route:<22}{len(rs):>6}{100*len(rs)/n:>7.1f}%{pct(lat,50):>10.1f}{pct(lat,95):>10.1f}")
-    # tiempo dentro del Gateway: sondeo de /metrics (Q1) frente a generacion (Q4/Q5), y el resto en el Edge
+    ts = sorted(r["ts"] for r in recs if "ts" in r)
+    if len(ts) > 1 and ts[-1] > ts[0]:
+        print(f"\nRitmo visto en el Edge: {len(ts)} peticiones en {ts[-1]-ts[0]:.1f} s = {(len(ts)-1)/(ts[-1]-ts[0]):.2f} pet/s "
+              "(entre la primera y la ultima; depende del perfil de carga, no es capacidad)")
+    # tiempo dentro del Gateway: sondeo de /metrics (Q1) frente a generacion (Q4/Q5); "red+GW" es lo que queda de la
+    # llamada Edge->Gateway (red local, serializacion JSON y trabajo propio del Gateway); Q6 = auditoria en el Edge
     print("\n== Donde se va el tiempo en las peticiones escaladas (mediana, ms)")
-    print(f"{'ruta':<22}{'n':>5}{'Edge Q0-Q3':>12}{'sondeo Q1':>11}{'generacion':>12}{'total':>9}")
+    print(f"{'ruta':<22}{'n':>5}{'Edge Q0-Q3':>12}{'sondeo Q1':>11}{'generacion':>12}{'red+GW':>9}{'Q6':>7}{'total':>9}")
     for route, rs in sorted(by.items(), key=lambda kv: -len(kv[1])):
         rows = []
         for r in rs:
-            q1 = [t for t in r.get("trace", []) if t.get("state") == "Q1" and t.get("timing")]
-            if q1:
-                tm = q1[0]["timing"]
-                q3 = next((t["t_ms"] for t in r["trace"] if t["state"] == "Q3"), 0.0)
-                rows.append((q3, tm["probe_ms"], tm["gen_ms"], r["latency_ms"]))
+            tr = r.get("trace", [])
+            qi = next((i for i, t in enumerate(tr) if t.get("state") == "Q1" and t.get("timing")), None)
+            if qi is None or qi == 0:
+                continue
+            tm, prev = tr[qi]["timing"], tr[qi - 1]["t_ms"]
+            q6 = next((t["t_ms"] - tr[qi]["t_ms"] for t in tr[qi + 1:] if t.get("state") == "Q6"), 0.0)
+            call = tr[qi]["t_ms"] - prev
+            rows.append((prev, tm["probe_ms"], tm["gen_ms"], max(call - tm["probe_ms"] - tm["gen_ms"], 0.0), q6, r["latency_ms"]))
         if rows:
             col = list(zip(*rows))
-            print(f"{route:<22}{len(rows):>5}{pct(col[0],50):>12.1f}{pct(col[1],50):>11.1f}{pct(col[2],50):>12.1f}{pct(col[3],50):>9.1f}")
+            print(f"{route:<22}{len(rows):>5}{pct(col[0],50):>12.1f}{pct(col[1],50):>11.1f}{pct(col[2],50):>12.1f}"
+                  f"{pct(col[3],50):>9.1f}{pct(col[4],50):>7.1f}{pct(col[5],50):>9.1f}")
         elif route != "edge":
             print(f"{route:<22}{len(rs):>5}   (sin desglose: log de una version anterior)")
     # tokens reales que contaron los modelos (Fog/Cloud); las respuestas del Edge y Qdeg no gastan tokens de LLM

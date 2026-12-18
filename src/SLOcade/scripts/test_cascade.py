@@ -12,6 +12,14 @@ import time
 import httpx
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def where(name):
+    """Carpeta que contiene `name`: la de este script o una subcarpeta (scripts/<Nodo>/)."""
+    for d in [HERE] + sorted(os.path.join(HERE, x) for x in os.listdir(HERE)):
+        if os.path.isfile(os.path.join(d, name)):
+            return d
+    raise SystemExit(f"no encuentro {name} en {HERE} ni en sus subcarpetas")
 tmp = tempfile.mkdtemp()
 LOG = f"{tmp}/edge.jsonl"
 PY = sys.executable
@@ -107,8 +115,8 @@ def wait(port, path):
 try:
     spawn((tmp, "mock:app"), 9101, {"NAME": "cloud"})
     spawn((tmp, "mock:app"), 9102, {"NAME": "fog"})
-    spawn((HERE, "gateway_adm:app"), 9300, {"CLOUD_URL": "http://127.0.0.1:9101", "FOG_URL": "http://127.0.0.1:9102"})
-    spawn((HERE, "edge_facade:app"), 9200, {"GATEWAY_URL": "http://127.0.0.1:9300", "LOG_PATH": LOG,
+    spawn((where("gateway_adm.py"), "gateway_adm:app"), 9300, {"CLOUD_URL": "http://127.0.0.1:9101", "FOG_URL": "http://127.0.0.1:9102"})
+    spawn((where("edge_facade.py"), "edge_facade:app"), 9200, {"GATEWAY_URL": "http://127.0.0.1:9300", "LOG_PATH": LOG,
                                             "SEC_RULES": "/no/existe", "RAG_EMBEDDER": "hash", "RAG_RERANKER": "overlap",
                                             "HF_HUB_OFFLINE": "1"})
     for p, path in ((9101, "/_state"), (9102, "/_state"), (9300, "/healthz"), (9200, "/healthz")):

@@ -25,8 +25,11 @@ Entorno donde se validó (18-12-2026): anfitrión Debian 13 (AMD Ryzen AI Max+ 3
 7. [Qué se sabe de LiteLLM](#7-qué-se-sabe-de-litellm)
 8. [Herramientas](#8-herramientas)
 9. [Qué se ha medido](#9-qué-se-ha-medido)
-10. [Problemas conocidos](#10-problemas-conocidos)
-11. [Pendiente](#11-pendiente)
+10. [Modelos: encoders y decoders](#10-modelos-encoders-y-decoders)
+11. [Métricas: latencia, TTFT, peticiones por segundo, accuracy y red](#11-métricas-latencia-ttft-peticiones-por-segundo-accuracy-y-red)
+12. [Ejemplos de JSON y de configuración](#12-ejemplos-de-json-y-de-configuración)
+13. [Problemas conocidos](#13-problemas-conocidos)
+14. [Pendiente](#14-pendiente)
 
 ---
 
@@ -167,7 +170,7 @@ Verificado con simuladores (Python 3.13) y, para el desborde por carga, con los 
 | vLLM 0.29.1.dev0 | Sirve Phi-3.5 con API compatible con OpenAI y `/metrics` |
 | LiteLLM 1.108.32 | Proxy delante de vLLM: unifica el id del modelo, limita las peticiones en vuelo y desborda al Cloud |
 | `/metrics` de vLLM | `vllm:num_requests_waiting`, `vllm:kv_cache_usage_perc` y `vllm:time_to_first_token_seconds` (suma y cuenta): los lee el Gateway en el `:8001`, sin pasar por LiteLLM (verificado en Fog y Cloud) |
-| [GuideLLM](../IoT-Client/README.md) | Mide el Edge, que a su vez llega al Fog. Para aislar la rama Fog existe la cabecera `X-Force-Route: fog` (ver el [Edge-AI](../Edge-AI/README.md)); solo se ha probado con simuladores, y GuideLLM no se ha probado enviando cabeceras propias |
+| [GuideLLM](../IoT-Client/README.md) | Mide el Edge, que a su vez llega al Fog. Para aislar la rama Fog existe la cabecera `X-Force-Route: fog` (ver el [Edge-AI](../Edge-AI/README.md)); solo se ha probado con simuladores. GuideLLM 0.9.0 la envía con `extras.headers.X-Force-Route=fog` dentro de `--backend` (comprobado contra su código, no con una carga real; ver el [Edge-AI, §11](../Edge-AI/README.md#11-métricas-latencia-ttft-peticiones-por-segundo-accuracy-y-red)) |
 
 ## 9. Qué se ha medido
 
@@ -183,7 +186,176 @@ Dentro de la cascada, medido en el Edge (sondeo y generación incluidos):
 - **Calidad.** Phi-3.5 acepta el mensaje de sistema con el contexto, pero ha dado frases con el sentido equivocado: «at the warning threshold of 3.0 mm/s» (3,0 era la lectura; el umbral es 2,8). Q6 comprueba cifras, no sentido, y la dejó pasar. Otra vez dijo bien «exceeds the warning threshold of 2.8 mm/s»: la misma entrada da redacciones distintas.
 - **Con la ráfaga**, la generación en el Fog subió de 1,2 s a unos 3 s mientras había peticiones simultáneas en el Fog y en el Cloud, que comparten iGPU. Con solo 2 muestras no se puede atribuir a una causa.
 
-## 10. Problemas conocidos
+## 10. Modelos: encoders y decoders
+
+El Fog tiene **un decoder y ningún encoder**. LiteLLM es un proxy: no ejecuta ningún modelo.
+
+| Rol | Modelo | Tipo | Parámetros | Contexto | Licencia | Estado |
+|---|---|---|---|---|---|---|
+| Q4: respuesta de nivel medio | `Phi-3.5-mini-instruct` (en el laboratorio, `Microsoft/Phi-3.5-mini-instruct`, con M mayúscula igual que el directorio de la caché) | Decoder: Transformer solo decodificador y denso | 3,8 B | 128 K nativo; **servido a 4096** con `--max-model-len` | MIT | **Real**: sirve las respuestas del Fog |
+
+- **Precisión y memoria.** `--dtype bfloat16`; los pesos ocupan unos 7,64 GB en el disco (medido) y vLLM reserva `--gpu-memory-utilization 0.35` (unos 10,9 GiB de la iGPU compartida con el Cloud).
+- **Salida acotada.** El Gateway recorta `max_tokens` a 96 en este nivel (Q4 da respuestas cortas).
+- **Vocabulario.** 32 064 tokens. El tokenizador lo carga vLLM desde el mismo directorio del modelo.
+- **Encoders:** ninguno aquí. Los del Edge ([Edge-AI, §10](../Edge-AI/README.md#10-modelos-encoders-y-decoders)) preparan el contexto antes de llegar.
+- **Qué no se ha comparado.** Phi se usa como modelo del nivel medio; este laboratorio no lo ha comparado con otros modelos de tamaño parecido.
+
+Fuentes: [ficha de Phi-3.5-mini en NVIDIA](https://docs.api.nvidia.com/nim/reference/microsoft-phi-3_5-mini) y [blog de Microsoft](https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/discover-the-new-multi-lingual-high-quality-phi-3-5-slms/4225280).
+
+## 11. Métricas: latencia, TTFT, peticiones por segundo, accuracy y red
+
+Las definiciones comunes están en el [IoT-Client, §12](../IoT-Client/README.md#12-métricas-latencia-ttft-peticiones-por-segundo-accuracy-y-red).
+
+### Qué se mide y dónde
+
+| Métrica | De dónde sale | Observado | Estado |
+|---|---|---|---|
+| Tiempo de generación (Q4) | `timing.gen_ms` del Gateway (incluye el salto por LiteLLM) | 1244 ms una sola petición; 3055 a 3191 ms en ráfaga de 6 | Verificado |
+| Tokens reales | `usage` | 203 de prompt y 33 a 39 de salida | Verificado |
+| Tokens por segundo | `completion_tokens / (gen_ms / 1000)` | No calculado | — |
+| Cola, caché KV y TTFT medio del servidor | `GET :8001/metrics` (vLLM) | `vllm:num_requests_waiting`, `vllm:kv_cache_usage_perc` y `vllm:time_to_first_token_seconds` (`_sum` y `_count`) | Verificado |
+| Otras series de vLLM (`vllm:e2e_request_latency_seconds`, `vllm:request_queue_time_seconds`, `vllm:request_prefill_time_seconds`, `vllm:request_decode_time_seconds`, `vllm:inter_token_latency_seconds`) | `GET :8001/metrics` | Son las que usa por defecto el colector de Prometheus de GuideLLM 0.9.0 | **(no verificado en esta versión de vLLM)** |
+| Desbordes Fog → Cloud | Cabecera `x-litellm-attempted-fallbacks` y `upstream = fog>cloud` en el log | 4 de 6 en una ráfaga; ninguno a 0,5 pet/s | Verificado |
+| Sobrecoste de LiteLLM | `gen_ms` del Fog con LiteLLM frente a vLLM directo | **No medido** | — |
+
+### TTFT, latencia y peticiones por segundo
+
+- **No se puede medir el Fog desde el IoT-Client** (aislado a propósito). Opciones: forzar la ruta con `X-Force-Route: fog` a través del Edge (comando en el [Edge-AI, §11](../Edge-AI/README.md#11-métricas-latencia-ttft-peticiones-por-segundo-accuracy-y-red); incluye el coste del Edge y del Gateway; **no probado con carga real**) o mirar el `/metrics` del vLLM.
+- **Concurrencia.** `max_parallel_requests: 2` en LiteLLM (valor de partida, sin medir) decide cuándo hay desborde: con 6 peticiones simultáneas, 2 se quedaron en Fog y 4 pasaron al Cloud. `--max-num-seqs 4` limita lo que vLLM atiende a la vez.
+- **Streaming a través de LiteLLM:** no verificado; el Gateway pide siempre respuestas sin streaming.
+
+### Accuracy offline
+
+- Con el reparto actual, el Fog atiende los `WARNING`. En la segunda tanda, **0 de 9** respuestas del Fog necesitaron que Q6 reescribiera la etiqueta. Es una señal, no un *accuracy* oficial: son 9 casos de una sola clase.
+- Q6 solo comprueba cifras: Phi llegó a decir «warning threshold of 3.0 mm/s» (era la lectura) y pasó la auditoría; otra vez dio 2,8 correctamente.
+- No hay medidas de calidad con datasets como GSM8K o TechQA para el Fog. **Propuesta:** `score_run.py` ya puntúa GSM8K (último número); falta una carga con ese dataset hacia el Edge con `X-Force-Route: fog`.
+
+### Rendimiento y red
+
+| Qué | Cómo | Estado |
+|---|---|---|
+| Uso de la iGPU y memoria | `rocm-smi` o `docker stats` en el anfitrión | **(no verificado)** |
+| RTT Gateway → Fog (`167.155.27.2`) | `ping` desde el Gateway | **(no verificado)** |
+| Salto Fog → Cloud en el desborde | `gen_ms` de `fog>cloud` frente al Cloud directo: 1551 a 2270 ms frente a 1655 ms | Verificado, pocas muestras |
+| El Fog y el Cloud comparten GPU | Latencia de uno mientras el otro genera | No medido |
+
+## 12. Ejemplos de JSON y de configuración
+
+### 1. Petición que recibe LiteLLM (`POST :8002/v1/chat/completions`)
+
+La manda el Gateway. Lleva `Authorization: Bearer <LITELLM_MASTER_KEY>`; la clave está en `~/cascade_poc/litellm.key` y no va al repositorio. `max_completion_tokens` ya viene recortado a 96 como máximo.
+
+```json
+{
+  "model": "Microsoft/Phi-3.5-mini-instruct",
+  "stream": false,
+  "max_completion_tokens": 48,
+  "messages": [
+    {
+      "role": "system",
+      "content": "Reference context:\n- vibration limits: warning above 2.8 mm/s, critical above 4.5 mm/s."
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Industrial plant monitoring. ..."
+        }
+      ]
+    }
+  ]
+}
+```
+
+### 2. Respuesta (estructura OpenAI; ilustrativa salvo `usage`)
+
+```json
+{
+  "id": "chatcmpl-0000000000000000",
+  "object": "chat.completion",
+  "created": 1797614774,
+  "model": "Microsoft/Phi-3.5-mini-instruct",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "SEVERITY: WARNING\nREASON: vibration 3.10 mm/s is above the 2.8 mm/s warning limit."
+      },
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 203,
+    "completion_tokens": 33,
+    "total_tokens": 236
+  }
+}
+```
+
+Cabeceras de LiteLLM que usa el Gateway: `x-litellm-attempted-fallbacks` (`0` = Fog; `1` = desbordó al Cloud) y `x-litellm-model-api-base` (a qué servidor llegó).
+
+### 3. `GET :8001/v1/models` (vLLM del Fog)
+
+Estructura estándar; `max_model_len` y `owned_by` son los valores esperables con `--max-model-len 4096`, no una captura.
+
+```json
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "Microsoft/Phi-3.5-mini-instruct",
+      "object": "model",
+      "owned_by": "vllm",
+      "max_model_len": 4096
+    }
+  ]
+}
+```
+
+### 4. `GET :8001/metrics`
+
+```text
+# Formato de texto de Prometheus. Los NOMBRES son los que lee el Gateway; las etiquetas y los valores son ilustrativos.
+vllm:num_requests_waiting{model_name="Microsoft/Phi-3.5-mini-instruct"} 0.0
+vllm:kv_cache_usage_perc{model_name="Microsoft/Phi-3.5-mini-instruct"} 0.02
+vllm:time_to_first_token_seconds_sum{model_name="Microsoft/Phi-3.5-mini-instruct"} 12.4
+vllm:time_to_first_token_seconds_count{model_name="Microsoft/Phi-3.5-mini-instruct"} 95.0
+```
+
+### 5. Configuración de LiteLLM (`litellm_fog.yaml`, YAML)
+
+El nodo no usa un JSON de configuración: es este YAML, el mismo que está en la imagen (`/opt/litellm/litellm_fog.yaml`).
+
+```yaml
+# LiteLLM delante del vLLM del Fog. Si el Fog esta cargado o falla, desborda AL CLOUD.
+#   LITELLM_MASTER_KEY=<clave> litellm --config /opt/litellm/litellm_fog.yaml --host 0.0.0.0 --port 8002
+# Los model_name son los ids que sirven vLLM (comprobado en /v1/models), asi el Gateway manda siempre
+# el mismo nombre. Verificado con mocks (LiteLLM 1.108.32): fallback por error y desborde por carga.
+# NO verificado: contra los vLLM reales, streaming, y que el Fog llegue al Cloud por el Gateway.
+model_list:
+  - model_name: Microsoft/Phi-3.5-mini-instruct
+    litellm_params:
+      model: hosted_vllm/Microsoft/Phi-3.5-mini-instruct
+      api_base: http://127.0.0.1:8001/v1
+      api_key: none
+      timeout: 30
+      # "Cargado" = mas de N peticiones en vuelo a traves de este LiteLLM. N=2 es un valor de partida
+      # MIO, sin medir: hay que ajustarlo con la carga real. No mira la cola interna de vLLM.
+      max_parallel_requests: 2
+  - model_name: Qwen/Qwen2.5-Coder-7B-Instruct
+    litellm_params:
+      model: hosted_vllm/Qwen/Qwen2.5-Coder-7B-Instruct
+      api_base: http://167.155.37.2:8002/v1
+      api_key: none
+      timeout: 60
+router_settings:
+  num_retries: 0
+  fallbacks: [{"Microsoft/Phi-3.5-mini-instruct": ["Qwen/Qwen2.5-Coder-7B-Instruct"]}]
+```
+
+## 13. Problemas conocidos
 
 | Síntoma | Causa | Qué hacer |
 |---|---|---|
@@ -197,7 +369,7 @@ Dentro de la cascada, medido en el Edge (sondeo y generación incluidos):
 | Cambié `litellm_fog.yaml` y no se nota | El script usa el de la imagen | `docker cp` y reiniciar LiteLLM, o reconstruir |
 | `Memory critical error by agent node-0` | Posible falta de `ipc=host` | No verificado en este laboratorio (README principal, §10) |
 
-## 11. Pendiente
+## 14. Pendiente
 
 - Calibrar `max_parallel_requests` con un barrido de carga, y decidir si debe mirar la cola real de vLLM en lugar de las peticiones en vuelo.
 - Probar el streaming a través de LiteLLM y medir su sobrecarga frente al vLLM directo.

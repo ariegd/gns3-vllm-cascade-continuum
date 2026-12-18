@@ -74,12 +74,22 @@ Este README cubre lo común a todos los nodos: caché compartida, imagen, volúm
 
 | Nodo | Guía | Qué explica | Estado |
 |---|---|---|---|
-| IoT-Client | [scripts/IoT-Client/README.md](scripts/IoT-Client/README.md) | GuideLLM, datasets y prompts, puntuación de resultados | Escrita |
+| IoT-Client | [scripts/IoT-Client/README.md](scripts/IoT-Client/README.md) | GuideLLM, datasets y prompts, puntuación de resultados, definición de las métricas | Escrita |
 | Edge-AI | [scripts/Edge-AI/README.md](scripts/Edge-AI/README.md) | Facade con la máquina de estados Q0 a Qacc, RAG, router y auditoría; cómo medir | Escrita |
 | Gateway-Adm | [scripts/Gateway-Adm/README.md](scripts/Gateway-Adm/README.md) | Admisión Q1, generación Q4/Q5 y Qdeg; umbrales y API | Escrita |
 | Fog-vLLM | [scripts/Fog-vLLM/README.md](scripts/Fog-vLLM/README.md) | vLLM con Phi-3.5 y LiteLLM con desborde al Cloud | Escrita |
 | Cloud-vLLM | [scripts/Cloud-vLLM/README.md](scripts/Cloud-vLLM/README.md) | vLLM con Qwen2.5-Coder-7B y las métricas que lee el Gateway | Escrita |
 | FRR-1 | `scripts/FRR-1/` | Router entre IoT-Client y Edge-AI | Pendiente |
+
+**Modelos, métricas y ejemplos de JSON** de cada nodo (cada guía los trae como sus tres últimas secciones antes de «Problemas conocidos»):
+
+| Nodo | Modelos (encoders y decoders) | Métricas | Ejemplos de JSON |
+|---|---|---|---|
+| IoT-Client | [§11: Ninguno (solo el tokenizador de GuideLLM); resumen de todos los modelos](scripts/IoT-Client/README.md#11-modelos-encoders-y-decoders) | [§12: Cuadro de referencia: latencia, TTFT, ITL, pet/s, accuracy offline por dataset, red](scripts/IoT-Client/README.md#12-métricas-latencia-ttft-peticiones-por-segundo-accuracy-y-red) | [§13](scripts/IoT-Client/README.md#13-ejemplos-de-json) |
+| Edge-AI | [§10: MiniLM (embeddings), ms-marco (cross-encoder) y DistilBERT (router); hoy sustitutos](scripts/Edge-AI/README.md#10-modelos-encoders-y-decoders) | [§11: Latencia por estado, ritmo, tokens, accuracy parcial y red](scripts/Edge-AI/README.md#11-métricas-latencia-ttft-peticiones-por-segundo-accuracy-y-red) | [§12](scripts/Edge-AI/README.md#12-ejemplos-de-json) |
+| Gateway-Adm | [§10: Ninguno; llama a Phi y Qwen](scripts/Gateway-Adm/README.md#10-modelos-encoders-y-decoders) | [§11: Sondeo, generación, `usage`, desbordes y calidad de la decisión Q1](scripts/Gateway-Adm/README.md#11-métricas-latencia-ttft-peticiones-por-segundo-accuracy-y-red) | [§12](scripts/Gateway-Adm/README.md#12-ejemplos-de-json) |
+| Fog-vLLM | [§10: Decoder Phi-3.5-mini (3,8 B)](scripts/Fog-vLLM/README.md#10-modelos-encoders-y-decoders) | [§11: `/metrics`, tokens, LiteLLM y línea base forzada](scripts/Fog-vLLM/README.md#11-métricas-latencia-ttft-peticiones-por-segundo-accuracy-y-red) | [§12](scripts/Fog-vLLM/README.md#12-ejemplos-de-json-y-de-configuración) |
+| Cloud-vLLM | [§8: Decoder Qwen2.5-Coder-7B (7,61 B)](scripts/Cloud-vLLM/README.md#8-modelos-encoders-y-decoders) | [§9: Línea base directa: p50 1093 ms, TTFT 122 ms, accuracy 14/30](scripts/Cloud-vLLM/README.md#9-métricas-latencia-ttft-peticiones-por-segundo-accuracy-y-red) | [§10](scripts/Cloud-vLLM/README.md#10-ejemplos-de-json) |
 
 **Arrancar y comprobar toda la cascada**, desde el anfitrión, con `scripts/slocade_up.sh`:
 
