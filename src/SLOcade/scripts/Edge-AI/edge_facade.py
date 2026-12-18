@@ -87,7 +87,7 @@ def sse(obj):
 
 def reply(body, text, headers):
     rid, created, model = f"chatcmpl-edge-{uuid.uuid4().hex[:12]}", int(time.time()), body.get("model", MODEL_ID)
-    n = len(text.split())
+    # Sin campo `usage`: el Edge no genera tokens y no los inventa; el cliente cuenta con su tokenizador.
     if body.get("stream"):
         def gen():
             b = {"id": rid, "object": "chat.completion.chunk", "created": created, "model": model}
@@ -95,13 +95,11 @@ def reply(body, text, headers):
             for w in re.findall(r"\S+\s*", text):
                 yield sse({**b, "choices": [{"index": 0, "delta": {"content": w}, "finish_reason": None}]})
             yield sse({**b, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
-            if (body.get("stream_options") or {}).get("include_usage"):
-                yield sse({**b, "choices": [], "usage": {"prompt_tokens": 0, "completion_tokens": n, "total_tokens": n}})
             yield b"data: [DONE]\n\n"
         return StreamingResponse(gen(), media_type="text/event-stream", headers=headers)
     return JSONResponse({"id": rid, "object": "chat.completion", "created": created, "model": model,
-                         "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}],
-                         "usage": {"prompt_tokens": 0, "completion_tokens": n, "total_tokens": n}}, headers=headers)
+                         "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}]},
+                        headers=headers)
 
 
 async def call_gateway(payload):
@@ -165,7 +163,7 @@ async def chat(request: Request):
             if final is None:
                 return JSONResponse({"error": "gateway inalcanzable"}, status_code=502)
         else:
-            step("Q1", path=res["path"], upstream=res["upstream"], admision=res.get("admission"))
+            step("Q1", path=res["path"], upstream=res["upstream"], admision=res.get("admission"), timing=res.get("timing"))
             # ---- Q6 ----
             aud = audit(res["answer"], readings, label)
             step("Q6", ok=aud["ok"], razones=aud["reasons"], citadas=aud["cited"],
@@ -175,7 +173,7 @@ async def chat(request: Request):
                 step("Q5", motivo="reescalado_desde_Q4")
                 res = await call_gateway({**payload, "force": "cloud"})
                 if res is not None:
-                    step("Q1", path=res["path"], upstream=res["upstream"], admision=res.get("admission"))
+                    step("Q1", path=res["path"], upstream=res["upstream"], admision=res.get("admission"), timing=res.get("timing"))
                     aud = audit(res["answer"], readings, label)
                     step("Q6", ok=aud["ok"], razones=aud["reasons"], citadas=aud["cited"],
                          etiqueta_corregida=aud["label_corrected"], aplica=aud["applies"])

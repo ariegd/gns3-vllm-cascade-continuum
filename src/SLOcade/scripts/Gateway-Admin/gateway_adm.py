@@ -152,6 +152,7 @@ async def cascade(req: dict):
     complexity, force = req.get("complexity", "medium"), req.get("force")
     path = ["Q1"]
     fog, cloud = await asyncio.gather(probe("fog", FOG_METRICS_URL), probe("cloud", CLOUD_URL))
+    t_probe = time.perf_counter()
     adm = {"fog": fog, "cloud": cloud, "complexity": complexity, "force": force}
 
     if force == "fog":
@@ -181,5 +182,7 @@ async def cascade(req: dict):
     if answer is None:
         path.append("Qdeg")
         answer, upstream = degraded(tape, ctx), "deg"
-    return JSONResponse({"answer": answer, "upstream": upstream, "path": path, "admission": adm,
-                         "latency_ms": round((time.perf_counter() - t0) * 1000, 2)})
+    t_end = time.perf_counter()
+    timing = {"probe_ms": round((t_probe - t0) * 1000, 2), "gen_ms": round((t_end - t_probe) * 1000, 2)}
+    return JSONResponse({"answer": answer, "upstream": upstream, "path": path, "admission": adm, "timing": timing,
+                         "latency_ms": round((t_end - t0) * 1000, 2)})

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # slocade_up.sh : arranca la cascada SLOcade dentro de los nodos GNS3, desde el anfitrion.
 #   ./slocade_up.sh up      arranca lo que falte (idempotente: salta lo que ya responde)
+#   ./slocade_up.sh restart recarga Gateway y Edge con el codigo nuevo (up no reinicia lo que ya responde)
 #   ./slocade_up.sh status  muestra el estado de cada servicio
 #   ./slocade_up.sh smoke   3 peticiones de prueba desde el IoT-Client hacia el Edge
 # Orden: Cloud vLLM -> Fog vLLM (SECUENCIAL, para que cada vLLM calcule su memoria libre sin
@@ -55,6 +56,20 @@ start_litellm_fog() {
   wait_for "LiteLLM del Fog" 180 http "$FOG" http://127.0.0.1:8002/health/liveliness || echo "  mira: tail -50 $LOGS/fog/litellm.log"
 }
 
+# para procesos por su linea de comandos leyendo /proc (no hace falta pkill). El patron lleva un corchete
+# ([:]) para que el propio shell que ejecuta el bucle no se mate a si mismo.
+stop_proc() {  # nodo  patron_con_corchete
+  docker exec "$1" sh -c "for p in /proc/[0-9]*; do grep -qa '$2' \$p/cmdline 2>/dev/null && kill \${p#/proc/} 2>/dev/null; done; true"
+}
+
+restart_py() {  # recarga Gateway y Edge con el codigo nuevo (los vLLM y el LiteLLM del Fog no se tocan)
+  echo "parando Gateway y Edge"
+  stop_proc "$GW" 'gateway_adm[:]app'
+  stop_proc "$EDGE" 'edge_facade[:]app'
+  sleep 2
+  start_gateway && start_edge
+}
+
 start_gateway() {
   docker cp "$SRC/gateway_adm.py" "$GW:/opt/slocade/gateway_adm.py" || return 1
   if [ "$(pyhttp "$GW" /opt/slocade/bin/python http://127.0.0.1:8003/healthz)" = 200 ]; then
@@ -106,7 +121,8 @@ case "${1:-}" in
   up)     start_cloud() { start_vllm "$CLOUD" 8002 Qwen/Qwen2.5-Coder-7B-Instruct 0.57 cloud; }
           start_fog()   { start_vllm "$FOG"   8001 Microsoft/Phi-3.5-mini-instruct 0.35 fog; }
           start_cloud && start_fog && start_litellm_fog && start_gateway && start_edge && { echo; status; } ;;
+  restart) restart_py && { echo; status; } ;;
   status) status ;;
   smoke)  smoke ;;
-  *)      echo "uso: $0 up|status|smoke"; exit 2 ;;
+  *)      echo "uso: $0 up|restart|status|smoke"; exit 2 ;;
 esac

@@ -173,6 +173,10 @@ try:
     check("K3 traza con reescalado incluye Q5", "Q5" in seq(lines[5]), str(seq(lines[5])))
     check("K4 el log dice qué implementación de RAG y router se usó",
           lines[0]["rag_impl"]["embedder"] == "hash" and lines[0]["router_impl"] == "reglas-sustituto")
+    q1 = [x for x in lines[1]["trace"] if x["state"] == "Q1"][0]
+    check("K5 el Gateway devuelve tiempos y el Edge los registra", q1.get("timing") and q1["timing"]["gen_ms"] >= 0 and "probe_ms" in q1["timing"], str(q1.get("timing")))
+    raw = httpx.post(E, json=body(NOMINAL), timeout=10).json()
+    check("K6 la respuesta del Edge no lleva un campo usage inventado", "usage" not in raw)
     print("\nRESULTADO:", "TODO OK" if ok else "HAY FALLOS")
     sys.exit(0 if ok else 1)
 finally:
