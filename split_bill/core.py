@@ -1,6 +1,7 @@
 """Bill-splitting logic. Money is always an int number of cents."""
 
 import re
+import unicodedata
 
 _AMOUNT = re.compile(r"([0-9]+)(?:[.,]([0-9]{1,2}))?")
 
@@ -14,18 +15,43 @@ def parse_amount(text):
     return int(euros) * 100 + int((decimals or "").ljust(2, "0"))
 
 
+def clean_names(people):
+    """Return tidy names; raise ValueError if one is invalid or repeated.
+
+    Surrounding commas and extra spaces are dropped, and names that differ
+    only in case count as repeated. A leading hyphen is rejected because it
+    is most likely a mistyped option, and an inner comma because it most
+    likely joins several people.
+    """
+    names = []
+    seen = set()
+    for person in people:
+        name = unicodedata.normalize("NFC", " ".join(person.split())).strip(", ")
+        if (
+            name.startswith("-")
+            or "," in name
+            or not any(char.isalnum() for char in name)
+        ):
+            raise ValueError(f"nombre no válido: {person!r}")
+        key = name.casefold()
+        if key in seen:
+            raise ValueError(f"nombre repetido: {name!r}")
+        seen.add(key)
+        names.append(name)
+    return names
+
+
 def split(total, people):
     """Return {person: cents}; the first people pay any leftover cents."""
     if total < 0:
         raise ValueError("el total no puede ser negativo")
     if not people:
         raise ValueError("hace falta al menos una persona")
-    if len(set(people)) != len(people):
-        raise ValueError("hay nombres repetidos")
-    share, leftover = divmod(total, len(people))
+    names = clean_names(people)
+    share, leftover = divmod(total, len(names))
     return {
-        person: share + (1 if index < leftover else 0)
-        for index, person in enumerate(people)
+        name: share + (1 if index < leftover else 0)
+        for index, name in enumerate(names)
     }
 
 

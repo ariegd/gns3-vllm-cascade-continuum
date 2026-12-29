@@ -9,7 +9,7 @@ USAGE = "Uso: python -m split_bill IMPORTE PERSONA [PERSONA ...]"
 
 def main(argv):
     """Run the app with the given arguments and return the exit code."""
-    if argv and argv[0] in ("-h", "--help"):
+    if "-h" in argv or "--help" in argv:
         print(USAGE)
         return 0
     if len(argv) < 2:
