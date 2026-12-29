@@ -28,6 +28,11 @@ class SplitTest(unittest.TestCase):
         self.assertEqual(shares, {"Ana": 334, "Luis": 334, "Marta": 333})
         self.assertEqual(sum(shares.values()), 1001)
 
+    def test_ten_euros_split_three_ways_adds_up_to_ten_euros(self):
+        shares = split(1000, ["Ana", "Luis", "Marta"])
+        self.assertEqual(sum(shares.values()), 1000)
+        self.assertEqual(set(shares), {"Ana", "Luis", "Marta"})
+
     def test_single_person_pays_everything(self):
         self.assertEqual(split(1001, ["Ana"]), {"Ana": 1001})
 
