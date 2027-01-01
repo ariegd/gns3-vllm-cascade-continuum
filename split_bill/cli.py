@@ -4,7 +4,7 @@ import sys
 
 from .core import format_euros, parse_amount, split
 
-USAGE = "Uso: python -m split_bill IMPORTE PERSONA [PERSONA ...]"
+USAGE = "Uso: python -m split_bill IMPORTE PERSONA[:PESO] [PERSONA[:PESO] ...]"
 
 
 def main(argv):

@@ -4,6 +4,7 @@ import re
 import unicodedata
 
 _AMOUNT = re.compile(r"([0-9]+)(?:[.,]([0-9]{1,2}))?")
+_WEIGHT = re.compile(r"[0-9]+")
 
 
 def parse_amount(text):
@@ -18,6 +19,7 @@ def parse_amount(text):
 def clean_names(people):
     """Return tidy names; raise ValueError if one is invalid or repeated.
 
+    Anything from the first ":" on is a weight and is ignored here.
     Surrounding commas and extra spaces are dropped, and names that differ
     only in case count as repeated. A leading hyphen is rejected because it
     is most likely a mistyped option, and an inner comma because it most
@@ -26,7 +28,8 @@ def clean_names(people):
     names = []
     seen = set()
     for person in people:
-        name = unicodedata.normalize("NFC", " ".join(person.split())).strip(", ")
+        text = person.partition(":")[0]
+        name = unicodedata.normalize("NFC", " ".join(text.split())).strip(", ")
         if (
             name.startswith("-")
             or "," in name
@@ -41,17 +44,37 @@ def clean_names(people):
     return names
 
 
+def parse_weight(person):
+    """Return the weight in "name:weight", or 1 if there is no ":"."""
+    _, colon, text = person.partition(":")
+    if not colon:
+        return 1
+    digits = " ".join(text.split()).rstrip(", ")
+    if _WEIGHT.fullmatch(digits) is None or int(digits) == 0:
+        raise ValueError(
+            f"peso no válido: {person!r} (tiene que ser un entero mayor que 0)"
+        )
+    return int(digits)
+
+
 def split(total, people):
-    """Return {person: cents}; the first people pay any leftover cents."""
+    """Return {name: cents}, proportional to the weight of each person.
+
+    Each item of people is "name" or "name:weight". The first people pay any
+    leftover cents.
+    """
     if total < 0:
         raise ValueError("el total no puede ser negativo")
     if not people:
         raise ValueError("hace falta al menos una persona")
     names = clean_names(people)
-    share, leftover = divmod(total, len(names))
+    weights = [parse_weight(person) for person in people]
+    total_weight = sum(weights)
+    shares = [total * weight // total_weight for weight in weights]
+    leftover = total - sum(shares)
     return {
         name: share + (1 if index < leftover else 0)
-        for index, name in enumerate(names)
+        for index, (name, share) in enumerate(zip(names, shares))
     }
 
 
